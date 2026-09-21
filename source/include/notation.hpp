@@ -1,22 +1,5 @@
 // notation.hpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
 // Converts between Move objects and human-typed algebraic notation
 // (e.g. "e4", "Nf3", "exd5", "O-O", "Qxh7+", "e8=Q").
 #pragma once
@@ -38,5 +21,10 @@ std::string moveToSAN(const Board& board, const Move& move, const std::vector<Mo
 // Accepts input with or without check/mate suffixes ("+", "#").
 std::optional<Move> parseUserMove(const std::string& input, const std::vector<Move>& legalMoves,
                                     const Board& board);
+
+// Fills in givesCheck/givesCheckmate on each move in `legalMoves` by trying
+// it on a scratch copy of `board`. Needed before printing SAN (for the "+"
+// / "#" suffix) and before using a move to compute the check highlight.
+void annotateCheckFlags(const Board& board, std::vector<Move>& legalMoves);
 
 } // namespace chess

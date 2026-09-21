@@ -1,22 +1,6 @@
 // app_context.hpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
+//
 // Single shared bundle of state passed to every command and to the
 // renderer. This is the "world" the whole app operates on.
 #pragma once
@@ -53,6 +37,9 @@ struct AppContext {
     // Editor mode's currently loaded/previewed position (separate from the
     // live game board so opening the editor never disturbs an ongoing game).
     Board editorBoard;
+    // Moves applied on top of the editor's starting FEN via /san, kept
+    // separate from `history` (the live game's move list).
+    std::vector<HistoryEntry> editorHistory;
 
     // Last status/error line shown under the board (set by command handlers).
     std::string statusMessage;

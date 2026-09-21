@@ -1,22 +1,6 @@
 // main.cpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
+//
 // v0.1.0: state machine (MainMenu / InGame / InEditor / InAnalysis-reserved)
 // + a global Settings overlay, a slash-command router, and a fixed
 // alternate-screen renderer with a fully derived color system.
@@ -38,21 +22,6 @@ struct ScreenGuard {
     ~ScreenGuard() { ui::shutdownScreen(); }
 };
 
-// Recomputes check/checkmate flags on a fresh legal-move list so SAN
-// printing ("+"/"#") and the check highlight both stay accurate.
-void annotateCheckFlags(const Board& board, std::vector<Move>& legalMoves) {
-    for (Move& m : legalMoves) {
-        Board scratch = board;
-        UndoInfo undo;
-        scratch.makeMove(m, undo);
-        Color opponent = scratch.sideToMove();
-        if (scratch.isInCheck(opponent)) {
-            m.givesCheck = true;
-            m.givesCheckmate = scratch.generateLegalMoves().empty();
-        }
-    }
-}
-
 } // namespace
 
 int main() {
@@ -60,6 +29,7 @@ int main() {
     ctx.statusMessage = "Welcome! Type /n to start a new game, or /help for a list of commands.";
     CommandRouter router;
 
+    {
     ScreenGuard screenGuard; // enters alt-screen now, restores terminal on any exit
 
     while (!ctx.quitRequested) {
@@ -92,6 +62,16 @@ int main() {
                     ctx.result = GameResult::DRAW;
                     ctx.resultReason = "stalemate";
                 }
+            }
+        } else if (ctx.state == AppState::InEditor) {
+            // Editor gets the same last-move and check highlighting as a
+            // live game, computed from its own separate move history.
+            if (!ctx.editorHistory.empty()) {
+                highlights.lastMoveFrom = ctx.editorHistory.back().move.from;
+                highlights.lastMoveTo = ctx.editorHistory.back().move.to;
+            }
+            if (ctx.editorBoard.isInCheck(ctx.editorBoard.sideToMove())) {
+                highlights.checkSquare = ctx.editorBoard.kingSquare(ctx.editorBoard.sideToMove());
             }
         }
 
@@ -128,6 +108,8 @@ int main() {
         ctx.history.push_back(HistoryEntry{*matched, san, mover});
         ctx.statusMessage.clear();
     }
+    } // ScreenGuard destructs here, restoring the normal terminal screen
 
+    if (ctx.quitRequested) std::cout << "Goodbye!\n";
     return 0;
 }

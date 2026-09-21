@@ -1,24 +1,8 @@
 // command.cpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
 #include "command.hpp"
 #include "color_theme.hpp"
+#include "notation.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -92,18 +76,30 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /fen ---
+    // --- /fen (read-only: shows the FEN of whatever position is active) ---
     registerCommand({
         "fen", {},
-        "/fen [fen-string]",
-        "In-game: show the current position's FEN. Elsewhere: load a FEN into the editor.",
-        false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
+        "/fen",
+        "Show the current position's FEN (in-game or in the editor).",
+        false, {AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            if (ctx.state == AppState::InGame && args.empty()) {
-                return {true, "FEN: " + ctx.board.toFEN()};
+            if (!args.empty()) {
+                return {false, "/fen just shows the current FEN now. Use /e <fen-string> to load a new position."};
             }
+            if (ctx.state == AppState::InGame) return {true, "FEN: " + ctx.board.toFEN()};
+            return {true, "FEN: " + ctx.editorBoard.toFEN()};
+        }
+    });
+
+    // --- /e (editor: load a position from FEN) ---
+    registerCommand({
+        "e", {"editor"},
+        "/e <fen-string>",
+        "Load a position into the editor from FEN.",
+        false, {AppState::MainMenu, AppState::InEditor},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.empty()) {
-                return {false, "Usage: /fen <fen-string> (to load a position into the editor)."};
+                return {false, "Usage: /e <fen-string>"};
             }
             std::ostringstream joined;
             for (size_t i = 0; i < args.size(); i++) {
@@ -114,24 +110,98 @@ CommandRouter::CommandRouter() {
                 return {false, "That FEN string couldn't be parsed."};
             }
             ctx.state = AppState::InEditor;
-            return {true, "Position loaded into the editor."};
+            ctx.editorHistory.clear();
+            return {true, "Position loaded into the editor. Use /san <move> <move> ... to add moves."};
         }
     });
 
-    // --- /san (move history) ---
+    // --- /san (in-game: show move history. in-editor: append SAN moves) ---
     registerCommand({
         "san", {},
-        "/san",
-        "Show the move list for the current game in SAN.",
-        false, {AppState::InGame},
-        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            if (ctx.history.empty()) return {true, "No moves played yet."};
-            std::ostringstream out;
-            for (size_t i = 0; i < ctx.history.size(); i++) {
-                if (i % 2 == 0) out << (i / 2 + 1) << ". ";
-                out << ctx.history[i].san << " ";
+        "/san [move move ...]",
+        "In-game: show the move list. In the editor: play a sequence of SAN moves onto the loaded position.",
+        false, {AppState::InGame, AppState::InEditor},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            auto formatHistory = [](const std::vector<HistoryEntry>& hist) {
+                std::ostringstream out;
+                for (size_t i = 0; i < hist.size(); i++) {
+                    if (i % 2 == 0) out << (i / 2 + 1) << ". ";
+                    out << hist[i].san << " ";
+                }
+                return out.str();
+            };
+
+            if (ctx.state == AppState::InGame) {
+                if (!args.empty()) {
+                    return {false, "In-game, just type moves directly (no /san needed). "
+                                   "/san with move arguments only works in the editor."};
+                }
+                if (ctx.history.empty()) return {true, "No moves played yet."};
+                return {true, formatHistory(ctx.history)};
             }
-            return {true, out.str()};
+
+            // InEditor
+            if (args.empty()) {
+                if (ctx.editorHistory.empty()) return {true, "No moves added yet. Usage: /san e4 e5 Nf3 ..."};
+                return {true, formatHistory(ctx.editorHistory)};
+            }
+
+            int applied = 0;
+            for (const std::string& token : args) {
+                std::vector<Move> legalMoves = ctx.editorBoard.generateLegalMoves();
+                annotateCheckFlags(ctx.editorBoard, legalMoves);
+                auto matched = parseUserMove(token, legalMoves, ctx.editorBoard);
+                if (!matched) {
+                    std::ostringstream msg;
+                    msg << "Stopped at move " << (applied + 1) << " (\"" << token << "\"): not legal here. "
+                        << applied << " move(s) applied.";
+                    return {applied > 0, msg.str()};
+                }
+                std::string san = moveToSAN(ctx.editorBoard, *matched, legalMoves);
+                Color mover = ctx.editorBoard.sideToMove();
+                UndoInfo undo;
+                ctx.editorBoard.makeMove(*matched, undo);
+                ctx.editorHistory.push_back(HistoryEntry{*matched, san, mover});
+                applied++;
+            }
+            std::ostringstream msg;
+            msg << "Applied " << applied << " move(s). FEN: " << ctx.editorBoard.toFEN();
+            return {true, msg.str()};
+        }
+    });
+
+    // --- /piece (piece colors, bounded to their own half of the lightness scale) ---
+    registerCommand({
+        "piece", {},
+        "/piece <white-hex> <black-hex>",
+        "Set piece colors. White always stays on the light side of the boundary, black on the dark side.",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            if (args.size() != 2) {
+                return {false, "Usage: /piece <white-hex> <black-hex>, e.g. /piece FFFFFF 111111"};
+            }
+            if (!ui::isValidHex(args[0]) || !ui::isValidHex(args[1])) {
+                return {false, "Both colors must be valid hex codes."};
+            }
+            ui::RGB whiteIn = ui::hexToRgb(args[0]);
+            ui::RGB blackIn = ui::hexToRgb(args[1]);
+            double threshold = ui::rgbToHsl(ctx.settings.theme.pieceBoundary).l;
+
+            bool whiteAdjusted = ui::rgbToHsl(whiteIn).l <= threshold;
+            bool blackAdjusted = ui::rgbToHsl(blackIn).l >= threshold;
+
+            ctx.settings.theme.whitePiecePreference = whiteIn;
+            ctx.settings.theme.blackPiecePreference = blackIn;
+
+            std::string msg = "Piece colors updated.";
+            if (whiteAdjusted || blackAdjusted) {
+                msg += " (Adjusted to stay on the correct side of the boundary: ";
+                if (whiteAdjusted) msg += "white lightened";
+                if (whiteAdjusted && blackAdjusted) msg += ", ";
+                if (blackAdjusted) msg += "black darkened";
+                msg += ".)";
+            }
+            return {true, msg};
         }
     });
 

@@ -1,22 +1,6 @@
 // color_theme.hpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
+//
 // Every color the UI ever draws (last-move highlight, check highlight,
 // legal-move dots) is DERIVED mathematically from the two theme colors
 // (light square / dark square) rather than hardcoded. This guarantees that
@@ -78,12 +62,27 @@ double contrastRatio(const RGB& a, const RGB& b);
 // Guarantees highlights never silently blend into the board.
 RGB ensureContrast(const RGB& color, const RGB& background, double minRatio = 1.6);
 
+// Enforces a hard lightness boundary: white pieces are never allowed to
+// drop below `thresholdL`, black pieces never allowed to rise above it.
+// The user can freely pick any hue/saturation for their piece color; only
+// the lightness gets clamped to the correct half if they cross the line.
+// `margin` keeps the result a visible distance from the boundary itself,
+// not just barely on the legal side of it.
+RGB enforcePieceLightnessSide(const RGB& color, bool isWhiteSide, double thresholdL, double margin = 0.04);
+
 // A full theme: the two board square colors, plus everything else derived
 // from them (and from the user's check-color preference, if any).
 struct Theme {
     RGB lightSquare{235, 236, 208};   // default: soft cream (Lichess-like)
     RGB darkSquare{119, 149, 86};     // default: soft green
     RGB checkPreference{255, 0, 0};   // default: pure red; user can override via /settings
+
+    // Piece colors. The boundary (default 0x7F7F7F, "middle gray") splits
+    // the lightness spectrum in half: white pieces are locked to the light
+    // half, black pieces to the dark half — set via /piece, enforced below.
+    RGB pieceBoundary{0x7F, 0x7F, 0x7F};
+    RGB whitePiecePreference{245, 245, 245};
+    RGB blackPiecePreference{20, 20, 20};
 
     RGB lastMoveLight() const { return ensureContrast(deriveHighlight(lightSquare), lightSquare); }
     RGB lastMoveDark()  const { return ensureContrast(deriveHighlight(darkSquare), darkSquare); }
@@ -102,6 +101,15 @@ struct Theme {
     }
 
     RGB legalMoveDot() const { return deriveLegalMoveDot(lastMoveLight(), lastMoveDark()); }
+
+    RGB whitePieceColor() const {
+        double threshold = rgbToHsl(pieceBoundary).l;
+        return enforcePieceLightnessSide(whitePiecePreference, true, threshold);
+    }
+    RGB blackPieceColor() const {
+        double threshold = rgbToHsl(pieceBoundary).l;
+        return enforcePieceLightnessSide(blackPiecePreference, false, threshold);
+    }
 };
 
 } // namespace chess::ui

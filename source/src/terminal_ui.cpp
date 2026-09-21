@@ -1,22 +1,5 @@
 // terminal_ui.cpp
-/*
-
-* Chess — Terminal Chess Platform
-* Copyright (C) 2026 ax82l
-* 
-* This program is free software: you can redistribute it and/or modify
-* it under the terms of the GNU General Public License as published by
-* the Free Software Foundation, either version 3 of the License, or
-* (at your option) any later version.
-* 
-* This program is distributed in the hope that it will be useful,
-* but WITHOUT ANY WARRANTY; without even the implied warranty of
-* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
-* GNU General Public License for more details.
-* 
-* You should have received a copy of the GNU General Public License
-* along with this program. If not, see <https://www.gnu.org/licenses/>.
-  */
+// Chess by ax82l
 #include "terminal_ui.hpp"
 #include <iostream>
 #include <sstream>
@@ -109,7 +92,7 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
                 RGB dot = theme.legalMoveDot();
                 out << " " << ansiFg(dot) << "\u25CF" << ansiBg(bg) << " ";
             } else {
-                RGB fg = (p.color == Color::WHITE) ? RGB{255, 255, 255} : RGB{20, 20, 20};
+                RGB fg = (p.color == Color::WHITE) ? theme.whitePieceColor() : theme.blackPieceColor();
                 out << ansiFg(fg) << " " << glyphFor(p) << " ";
             }
             out << RESET;
