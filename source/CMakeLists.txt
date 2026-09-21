@@ -13,6 +13,8 @@ add_executable(chess_tui
     src/notation.cpp
     src/terminal_ui.cpp
     src/builtin_engine.cpp
+    src/color_theme.cpp
+    src/command.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)
