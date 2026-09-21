@@ -1,0 +1,18 @@
+# CMakeLiat.txt
+# Chess by ax82l
+# Minimal CMake setup for the starter version of the terminal chess platform.
+cmake_minimum_required(VERSION 3.16)
+project(chess_tui CXX)
+
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+add_executable(chess_tui
+    src/main.cpp
+    src/board.cpp
+    src/notation.cpp
+    src/terminal_ui.cpp
+    src/builtin_engine.cpp
+)
+
+target_include_directories(chess_tui PRIVATE include)

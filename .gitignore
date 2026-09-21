@@ -1,0 +1,16 @@
+# Build output
+build/
+cmake-build-*/
+*.o
+*.a
+*.so
+*.exe
+
+# Compiled binaries of releases (publish them via GitHub Releases instead)
+Chess_v*
+
+# Editor / OS
+.vscode/
+.idea/
+.DS_Store
+*.log
