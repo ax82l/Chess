@@ -13,8 +13,6 @@
 
 namespace chess {
 
-// One completed move, kept for SAN move history (/san) and for last-move
-// highlighting on the board.
 struct HistoryEntry {
     Move move;
     std::string san;
@@ -22,58 +20,121 @@ struct HistoryEntry {
 };
 
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
-
-// Which top-level item is highlighted in the main menu, and (if the person
-// drilled into "New Game") which game-mode sub-screen and contextual
-// bottom-bar item is focused. Kept as plain fields rather than a class
-// hierarchy to keep the navigation logic easy to follow in main.cpp.
-enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
 enum class GameMode { PvP, PvE, EvE };
+enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
+
+// Which sub-screen of the main menu is currently showing. Mutually
+// exclusive by construction (only one is ever "active" at a time), which
+// is why this replaces a pile of separate booleans.
+enum class MenuSubScreen { None, ModeSelect, Theme, Settings, GameRules, Help, About };
+
+// A generic vertical cursor list (Up/Down + wraparound), reused for
+// Settings, the Theme field list, the Game Rules list, and the in-game
+// Resign/Draw/New game action list — one small struct instead of bespoke
+// index bookkeeping in four different places.
+struct CursorList {
+    int index = 0;
+    void move(int delta, int count) {
+        if (count <= 0) return;
+        index = ((index + delta) % count + count) % count;
+    }
+};
 
 struct MenuNavState {
     MainMenuItem rootSelection = MainMenuItem::NewGame;
-    bool inModeSelect = false;      // true once "New Game" was entered
+    MenuSubScreen subScreen = MenuSubScreen::None;
+
+    // ModeSelect (New Game -> PvP/PvE/EvE + contextual bottom bar)
     GameMode modeSelection = GameMode::PvP;
-    int bottomBarIndex = -1;        // -1 = focus is on the PvP/PvE/EvE row itself
+    int modeBarIndex = -1; // -1 = focus on the mode row itself
+
+    // Theme screen
+    CursorList themeList;
+    bool themeEditingField = false; // true while typing a hex value for the focused field
+
+    // Settings screen (placeholder items for now)
+    CursorList settingsList;
+
+    // Game Rules screen
+    CursorList gameRulesList;
+
+    // Help / About: a fixed "Exit" pinned above the scrollable text.
+    bool textAtExit = false;
+    int textScrollTop = 0;
+};
+
+// A Yes/No confirmation, reused for the draw offer and for "Clear board?"
+// in the editor.
+enum class ConfirmPurpose { None, DrawOffer, ClearBoard };
+struct ConfirmDialog {
+    ConfirmPurpose purpose = ConfirmPurpose::None;
+    std::string prompt;
+    int index = 0; // 0 = Yes, 1 = No
+    bool active() const { return purpose != ConfirmPurpose::None; }
+};
+
+// In-game Resign/Draw/New game action list, focused by moving the board
+// cursor off the right edge.
+struct GameActionMenu {
+    bool focused = false;
+    CursorList list; // 0=Resign, 1=Draw, 2=New game
+};
+
+// Editor's piece palette (place/trash/clear/import), focused by moving the
+// board cursor off the bottom edge.
+struct EditorPalette {
+    bool focused = false;
+    int row = 0;    // 0 = white pieces, 1 = black pieces, 2 = actions
+    int col = 0;
+    std::optional<Piece> armedPiece; // piece about to be placed on Enter
+    bool trashArmed = false;         // Enter on the board deletes instead
+};
+
+// The persistent command/chat log opened by pressing T. Stays open across
+// multiple typed lines until Escape closes it.
+struct ChatLog {
+    bool open = false;
+    std::vector<std::string> lines;
+
+    void push(const std::string& line) {
+        lines.push_back(line);
+        constexpr size_t kMaxLines = 300;
+        if (lines.size() > kMaxLines) lines.erase(lines.begin(), lines.begin() + (lines.size() - kMaxLines));
+    }
 };
 
 struct AppContext {
     AppState state = AppState::MainMenu;
-    bool settingsOpen = false; // overlay flag; independent of `state`
+    bool settingsOpen = false; // legacy overlay flag kept for command compatibility; menu.subScreen==Settings is the real UI now
 
     Board board;
     std::vector<HistoryEntry> history;
     GameResult result = GameResult::ONGOING;
-    std::string resultReason; // e.g. "checkmate", "resignation", "stalemate"
-    bool whiteAtBottom = true; // toggled by "Flip board"
+    std::string resultReason;
+    bool whiteAtBottom = true;
+    bool autoFlipForMover = false; // "Flip board" in PvP: board orientation follows whose turn it is
+    GameMode currentGameMode = GameMode::PvP;
 
     GameRules rules;
     Settings settings;
     MenuNavState menu;
+    ChatLog chat;
+    ConfirmDialog confirm;
 
-    // In-game piece cursor (arrow-key navigation) and pick-up selection.
-    Square cursorSquare = 4; // e1-ish default; refined to a sane default on entering InGame
-    std::optional<Square> selectedSquare; // set once a piece is "picked up"
+    Square cursorSquare = 4;
+    std::optional<Square> selectedSquare;
+    GameActionMenu gameMenu;
 
-    // Pending draw offer: after /d, we block normal input and wait for a
-    // bare "y" or "n" from the other side before resuming play.
-    bool drawOfferPending = false;
-
-    // Editor mode's currently loaded/previewed position (separate from the
-    // live game board so opening the editor never disturbs an ongoing game).
     Board editorBoard;
+    EditorPalette editorPalette;
 
-    // Analysis mode's position and move list — separate from both the live
-    // game and the editor. /a from InGame carries the finished game's move
-    // list in here for review; /a from the menu starts blank.
     Board analysisBoard;
     std::vector<HistoryEntry> analysisHistory;
 
-    // Last status/error line shown under the board (set by command handlers).
-    // Always a single line — longer help text is only ever shown via /help.
+    // Always a single line — longer text only ever appears in Help/About
+    // or inside the chat log.
     std::string statusMessage;
 
-    // Set to true by /exit (from MainMenu) to end the program loop.
     bool quitRequested = false;
 };
 

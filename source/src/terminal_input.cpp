@@ -2,6 +2,7 @@
 // Chess by ax82l
 #include "terminal_input.hpp"
 #include <cstdio>
+#include <optional>
 #include <unistd.h>
 #include <termios.h>
 #include <poll.h>
@@ -28,7 +29,7 @@ RawModeGuard::RawModeGuard() {
 
     termios raw = *orig;
     // Non-canonical (no line buffering), no local echo (we echo manually
-    // when needed, e.g. in readCommandLine), and ISIG off so Ctrl+C arrives
+    // when needed, e.g. in readLine), and ISIG off so Ctrl+C arrives
     // as a plain byte (0x03) instead of killing the process — that lets us
     // shut down cleanly through normal RAII instead of an abrupt SIGINT.
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
@@ -49,16 +50,31 @@ RawModeGuard::~RawModeGuard() {
 }
 
 namespace {
-    // Waits up to `timeoutMs` for a byte to become available, returns true
-    // if one is ready to read. Used to disambiguate a lone ESC keypress
-    // from the start of an arrow-key escape sequence (ESC [ A/B/C/D).
+    // A one-byte pushback buffer: when ESC-disambiguation reads a byte that
+    // turns out NOT to be part of an escape sequence, that byte must not be
+    // lost — it's whatever the user typed next. Without this, a fast ESC
+    // immediately followed by another keypress would silently eat that
+    // keypress (this was caught by testing: ESC directly followed by 't'
+    // dropped the 't' entirely).
+    std::optional<unsigned char> g_pending;
+
     bool byteReady(int timeoutMs) {
+        if (g_pending.has_value()) return true;
         pollfd pfd{STDIN_FILENO, POLLIN, 0};
         return poll(&pfd, 1, timeoutMs) > 0;
     }
 
     bool readByte(unsigned char& out) {
+        if (g_pending.has_value()) {
+            out = *g_pending;
+            g_pending.reset();
+            return true;
+        }
         return read(STDIN_FILENO, &out, 1) == 1;
+    }
+
+    void pushBack(unsigned char c) {
+        g_pending = c;
     }
 }
 
@@ -73,7 +89,8 @@ KeyPress readKey() {
     if (c == 0x1B) { // ESC — could be a lone Escape or the start of an arrow sequence
         if (!byteReady(50)) return {Key::Escape};
         unsigned char c2;
-        if (!readByte(c2) || c2 != '[') return {Key::Escape};
+        if (!readByte(c2)) return {Key::Escape};
+        if (c2 != '[') { pushBack(c2); return {Key::Escape}; }
 
         if (!byteReady(50)) return {Key::Escape};
         unsigned char c3;
@@ -91,34 +108,50 @@ KeyPress readKey() {
     return {Key::Char, static_cast<char>(c)};
 }
 
-std::string readCommandLine() {
-    std::string line;
+LineInput readLine() {
+    LineInput result;
     while (true) {
         unsigned char c;
-        if (!readByte(c)) continue;
+        if (!readByte(c)) { result.cancelled = true; return result; } // EOF
 
         if (c == '\r' || c == '\n') {
             std::cout << "\n" << std::flush;
-            break;
+            return result;
         }
-        if (c == 0x03) { // Ctrl+C cancels the command line
-            line.clear();
+        if (c == 0x03) { // Ctrl+C cancels
             std::cout << "\n" << std::flush;
-            break;
+            result.text.clear();
+            result.cancelled = true;
+            return result;
         }
-        if (c == 0x7F || c == 0x08) { // backspace (DEL or BS depending on terminal)
-            if (!line.empty()) {
-                line.pop_back();
+        if (c == 0x1B) { // Escape cancels; swallow a possible arrow sequence first
+            if (byteReady(50)) {
+                unsigned char c2;
+                if (readByte(c2)) {
+                    if (c2 == '[' && byteReady(50)) {
+                        unsigned char c3;
+                        readByte(c3); // part of the arrow sequence; safe to discard
+                    } else if (c2 != '[') {
+                        pushBack(c2);
+                    }
+                }
+            }
+            std::cout << "\n" << std::flush;
+            result.cancelled = true;
+            return result;
+        }
+        if (c == 0x7F || c == 0x08) { // backspace
+            if (!result.text.empty()) {
+                result.text.pop_back();
                 std::cout << "\b \b" << std::flush;
             }
             continue;
         }
         if (isprint(static_cast<unsigned char>(c))) {
-            line += static_cast<char>(c);
+            result.text += static_cast<char>(c);
             std::cout << c << std::flush;
         }
     }
-    return line;
 }
 
 } // namespace chess::input

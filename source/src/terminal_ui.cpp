@@ -1,7 +1,7 @@
 // terminal_ui.cpp
 // Chess by ax82l
 #include "terminal_ui.hpp"
-#include "version.hpp"
+#include "content_text.hpp"
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -17,6 +17,7 @@ namespace {
     constexpr const char* LEAVE_ALT_SCREEN = "\033[?1049l";
     constexpr const char* CURSOR_HOME = "\033[H";
     constexpr const char* CLEAR_TO_END = "\033[0J";
+    constexpr int TEXT_PAGE_VIEWPORT = 14;
 
     std::string glyphFor(const chess::Piece& p, PieceShape shape) {
         if (p.isEmpty()) return " ";
@@ -39,7 +40,6 @@ namespace {
     RGB squareBackground(const Theme& theme, Square sq, const BoardHighlights& hl) {
         bool isLight = (fileOf(sq) + rankOf(sq)) % 2 == 1;
         RGB base = isLight ? theme.lightSquare : theme.darkSquare;
-
         if (hl.checkSquare.has_value() && *hl.checkSquare == sq) return theme.checkColor();
         if ((hl.lastMoveFrom.has_value() && *hl.lastMoveFrom == sq) ||
             (hl.lastMoveTo.has_value() && *hl.lastMoveTo == sq)) {
@@ -75,92 +75,18 @@ namespace {
         return "?";
     }
 
-    // Bottom-bar items for the New Game mode-select screen, contextual to
-    // the currently highlighted mode (PvE/EvE add engine-related entries —
-    // purely UI placeholders until engine import exists).
     std::vector<std::string> bottomBarItemsFor(GameMode mode) {
-        std::vector<std::string> items = {"Game rules", "Edit board", "Flip board"};
+        std::vector<std::string> items = {"Game rules", "Edit board"};
+        if (mode == GameMode::PvP) items.push_back("Flip board");
         if (mode == GameMode::PvE) items.push_back("Choose engine");
         if (mode == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
+        items.push_back("Exit");
         return items;
     }
 
-    // Right-hand technical panel placeholder lines — reserved space for
-    // engine selection, depth, and the evaluation bar once an engine is
-    // actually wired in (v0.2.0 is UI-only here).
-    std::vector<std::string> technicalPanelLines(const AppContext& ctx) {
-        std::vector<std::string> lines;
-        lines.push_back("Analysis engine: none");
-        lines.push_back("Depth: -");
-        lines.push_back("Eval: --");
-        lines.push_back("[--------------------]");
-        lines.push_back("");
-        if (ctx.state == AppState::InGame) {
-            lines.push_back("White: Human");
-            lines.push_back("Black: Human");
-        }
-        return lines;
-    }
-
-    void printPanelLine(std::ostream& out, const std::vector<std::string>& panel, size_t row) {
-        out << "    ";
-        if (row < panel.size()) out << panel[row];
-    }
-
-    std::string versionString() {
-        return std::to_string(CHESS_TUI_VERSION_MAJOR) + "." +
-               std::to_string(CHESS_TUI_VERSION_MINOR) + "." +
-               std::to_string(CHESS_TUI_VERSION_PATCH);
-    }
-
-    void renderMainMenu(const AppContext& ctx, std::ostringstream& out) {
-        out << " Chess by ax82l  v" << versionString() << "\n\n";
-
-        if (!ctx.menu.inModeSelect) {
-            static constexpr MainMenuItem kItems[] = {
-                MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Theme,
-                MainMenuItem::Settings, MainMenuItem::Help, MainMenuItem::About, MainMenuItem::Exit
-            };
-            for (MainMenuItem item : kItems) {
-                bool selected = (item == ctx.menu.rootSelection);
-                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << mainMenuItemLabel(item)
-                    << (selected ? RESET : "") << "\n";
-            }
-            out << "\n Arrows to move, Enter to select, T to type a command.\n";
-            return;
-        }
-
-        // Mode-select sub-screen
-        out << " New Game\n\n  ";
-        for (GameMode m : {GameMode::PvP, GameMode::PvE, GameMode::EvE}) {
-            bool selected = (m == ctx.menu.modeSelection) && ctx.menu.bottomBarIndex < 0;
-            bool current = (m == ctx.menu.modeSelection);
-            if (selected) out << BOLD << "[" << gameModeLabel(m) << "]" << RESET;
-            else if (current) out << "[" << gameModeLabel(m) << "]";
-            else out << " " << gameModeLabel(m) << " ";
-            out << "   ";
-        }
-        out << "\n\n";
-
-        std::vector<std::string> bottomItems = bottomBarItemsFor(ctx.menu.modeSelection);
-        out << " ";
-        for (size_t i = 0; i < bottomItems.size(); i++) {
-            bool selected = (ctx.menu.bottomBarIndex == static_cast<int>(i));
-            out << (selected ? BOLD : "") << (selected ? "[" : " ") << bottomItems[i]
-                << (selected ? "]" : " ") << (selected ? RESET : "") << "   ";
-        }
-        out << "\n\n Arrows to move, Enter to select, Escape to go back, T to type a command.\n";
-    }
-
-    void renderBoardScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl,
-                            std::ostringstream& out) {
+    void drawBoardGrid(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out,
+                        const std::vector<std::string>& sideLines) {
         const Theme& theme = ctx.settings.theme;
-        std::vector<std::string> panel = technicalPanelLines(ctx);
-
-        out << " Chess by ax82l  |  " << appStateName(ctx.state);
-        if (ctx.settingsOpen) out << "  [Settings open]";
-        out << "\n\n";
-
         for (int i = 0; i < 8; i++) {
             int rank = ctx.whiteAtBottom ? (7 - i) : i;
             out << " " << (rank + 1) << " ";
@@ -190,7 +116,8 @@ namespace {
                 }
                 out << RESET;
             }
-            printPanelLine(out, panel, static_cast<size_t>(i));
+            out << "    ";
+            if (static_cast<size_t>(i) < sideLines.size()) out << sideLines[i];
             out << "\n";
         }
         out << "   ";
@@ -200,37 +127,210 @@ namespace {
         }
         out << "\n\n";
     }
+
+    void renderMainMenuRoot(const AppContext& ctx, std::ostringstream& out) {
+        out << " Chess by ax82l  v" << content::versionString() << "\n\n";
+        static constexpr MainMenuItem kItems[] = {
+            MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Theme,
+            MainMenuItem::Settings, MainMenuItem::Help, MainMenuItem::About, MainMenuItem::Exit
+        };
+        for (MainMenuItem item : kItems) {
+            bool selected = (item == ctx.menu.rootSelection);
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << mainMenuItemLabel(item)
+                << (selected ? RESET : "") << "\n";
+        }
+        out << "\n Arrows to move, Enter to select, T for commands.\n";
+    }
+
+    void renderModeSelect(const AppContext& ctx, std::ostringstream& out) {
+        out << " New Game\n\n  ";
+        for (GameMode m : {GameMode::PvP, GameMode::PvE, GameMode::EvE}) {
+            bool selected = (m == ctx.menu.modeSelection) && ctx.menu.modeBarIndex < 0;
+            bool current = (m == ctx.menu.modeSelection);
+            if (selected) out << BOLD << "[" << gameModeLabel(m) << "]" << RESET;
+            else if (current) out << "[" << gameModeLabel(m) << "]";
+            else out << " " << gameModeLabel(m) << " ";
+            out << "   ";
+        }
+        out << "\n\n ";
+        std::vector<std::string> items = bottomBarItemsFor(ctx.menu.modeSelection);
+        for (size_t i = 0; i < items.size(); i++) {
+            bool selected = (ctx.menu.modeBarIndex == static_cast<int>(i));
+            out << (selected ? BOLD : "") << (selected ? "[" : " ") << items[i]
+                << (selected ? "]" : " ") << (selected ? RESET : "") << "   ";
+        }
+        out << "\n\n Arrows to move, Enter to select, Escape to go back.\n";
+    }
+
+    void renderThemeScreen(const AppContext& ctx, std::ostringstream& out) {
+        const Theme& t = ctx.settings.theme;
+        std::vector<std::string> labels = {
+            "Square (light): " + rgbToHex(t.lightSquare),
+            "Square (dark):  " + rgbToHex(t.darkSquare),
+            "Piece (white):  " + rgbToHex(t.whitePiecePreference),
+            "Piece (black):  " + rgbToHex(t.blackPiecePreference),
+            "Piece shape:    " + std::string(t.pieceShape == PieceShape::Normal ? "normal"
+                                             : t.pieceShape == PieceShape::Letter ? "letter" : "blindfold"),
+            "Exit"
+        };
+
+        out << " Theme  (preview)\n\n";
+
+        Board preview; preview.setStartPosition();
+        BoardHighlights noHighlights;
+        std::vector<std::string> blank;
+        drawBoardGrid(ctx, preview, noHighlights, out, blank);
+
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.menu.themeList.index);
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+        }
+        if (ctx.menu.themeEditingField) {
+            out << "\n Type a hex color and press Enter (Escape cancels): ";
+        } else {
+            out << "\n Arrows to move, Enter to edit/cycle, Escape to go back.\n";
+        }
+    }
+
+    void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
+        std::vector<std::string> labels = {"(No settings yet - more coming soon)", "Exit"};
+        out << " Settings\n\n";
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.menu.settingsList.index);
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+        }
+        out << "\n Arrows to move, Enter to select, Escape to go back.\n";
+    }
+
+    void renderGameRulesScreen(const AppContext& ctx, std::ostringstream& out) {
+        std::vector<std::string> labels = {
+            std::string("Show legal moves: ") + (ctx.rules.showLegalMoves ? "on" : "off"),
+            "Exit"
+        };
+        out << " Game Rules\n\n";
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+        }
+        out << "\n Arrows to move, Enter to toggle, Escape to go back.\n";
+    }
+
+    void renderTextPage(const AppContext& ctx, const std::vector<std::string>& lines, std::ostringstream& out) {
+        out << (ctx.menu.textAtExit ? BOLD : "") << " [ Exit ]" << (ctx.menu.textAtExit ? RESET : "") << "\n\n";
+        int maxScroll = std::max(0, static_cast<int>(lines.size()) - TEXT_PAGE_VIEWPORT);
+        int top = std::clamp(ctx.menu.textScrollTop, 0, maxScroll);
+        for (int i = 0; i < TEXT_PAGE_VIEWPORT; i++) {
+            int idx = top + i;
+            out << " " << (idx < static_cast<int>(lines.size()) ? lines[idx] : "") << "\n";
+        }
+        out << "\n Arrows scroll. Scroll up past the top to reach Exit, Enter to leave.\n";
+    }
+
+    void renderConfirm(const AppContext& ctx, std::ostringstream& out) {
+        out << "\n\n   " << ctx.confirm.prompt << "\n\n   ";
+        out << (ctx.confirm.index == 0 ? BOLD : "") << (ctx.confirm.index == 0 ? "[Yes]" : " Yes ") << RESET << "   ";
+        out << (ctx.confirm.index == 1 ? BOLD : "") << (ctx.confirm.index == 1 ? "[No]" : " No ") << RESET << "\n";
+        out << "\n   Arrows to choose, Enter to confirm.\n";
+    }
+
+    void renderChat(const AppContext& ctx, std::ostringstream& out) {
+        out << " Command line  (Escape to close)\n\n";
+        constexpr size_t kVisible = 16;
+        size_t start = ctx.chat.lines.size() > kVisible ? ctx.chat.lines.size() - kVisible : 0;
+        for (size_t i = start; i < ctx.chat.lines.size(); i++) out << " " << ctx.chat.lines[i] << "\n";
+        out << "\n > ";
+    }
+
+    void renderGameScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
+        out << " Chess by ax82l  |  In Game\n\n";
+
+        std::vector<std::string> panel;
+        std::vector<std::string> actionLabels = {"Resign", "Draw", "New game"};
+        for (size_t i = 0; i < actionLabels.size(); i++) {
+            bool selected = ctx.gameMenu.focused && ctx.gameMenu.list.index == static_cast<int>(i);
+            panel.push_back((selected ? "> " : "  ") + actionLabels[i]);
+        }
+        panel.push_back("");
+        panel.push_back("Analysis engine: none");
+        panel.push_back("Depth: -");
+        panel.push_back("Eval: --");
+        panel.push_back("[--------------------]");
+
+        drawBoardGrid(ctx, board, hl, out, panel);
+
+        if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
+        out << "\n> ";
+    }
+
+    void renderEditorScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
+        out << " Chess by ax82l  |  Editor\n\n";
+        std::vector<std::string> blank;
+        drawBoardGrid(ctx, board, hl, out, blank);
+
+        auto rowLine = [&](int row, const std::vector<std::string>& cells) {
+            out << " ";
+            for (size_t c = 0; c < cells.size(); c++) {
+                bool selected = ctx.editorPalette.focused && ctx.editorPalette.row == row &&
+                                ctx.editorPalette.col == static_cast<int>(c);
+                out << (selected ? BOLD : "") << (selected ? "[" : " ") << cells[c]
+                    << (selected ? "]" : " ") << (selected ? RESET : "") << " ";
+            }
+            out << "\n";
+        };
+        rowLine(0, {"K","Q","R","B","N","P"});
+        rowLine(1, {"k","q","r","b","n","p"});
+        rowLine(2, {"Trash","ClearAll","ImportFEN","Exit"});
+
+        if (ctx.editorPalette.trashArmed) out << " Armed: Trash (Enter on a square removes its piece)\n";
+        else if (ctx.editorPalette.armedPiece.has_value()) {
+            Piece p = *ctx.editorPalette.armedPiece;
+            out << " Armed: " << (p.color == Color::WHITE ? "White " : "Black ") << pieceToChar(p.type) << "\n";
+        }
+        if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
+        out << "\n> ";
+    }
+
+    void renderAnalysisScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
+        out << " Chess by ax82l  |  Analysis\n\n";
+        std::vector<std::string> panel = {"Analysis engine: none", "Depth: -", "Eval: --", "[--------------------]"};
+        drawBoardGrid(ctx, board, hl, out, panel);
+        if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
+        out << "\n> ";
+    }
 }
 
-void initScreen() {
-    std::cout << ENTER_ALT_SCREEN << HIDE_CURSOR << std::flush;
-}
-
-void shutdownScreen() {
-    std::cout << SHOW_CURSOR << LEAVE_ALT_SCREEN << std::flush;
-}
+void initScreen() { std::cout << ENTER_ALT_SCREEN << HIDE_CURSOR << std::flush; }
+void shutdownScreen() { std::cout << SHOW_CURSOR << LEAVE_ALT_SCREEN << std::flush; }
 
 void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlights& hl) {
     std::ostringstream out;
     out << CURSOR_HOME << CLEAR_TO_END;
 
-    if (ctx.state == AppState::MainMenu && !ctx.settingsOpen) {
-        renderMainMenu(ctx, out);
+    if (ctx.confirm.active()) {
+        renderConfirm(ctx, out);
+    } else if (ctx.chat.open) {
+        renderChat(ctx, out);
+    } else if (ctx.state == AppState::MainMenu) {
+        switch (ctx.menu.subScreen) {
+            case MenuSubScreen::None:       renderMainMenuRoot(ctx, out); break;
+            case MenuSubScreen::ModeSelect: renderModeSelect(ctx, out); break;
+            case MenuSubScreen::Theme:      renderThemeScreen(ctx, out); break;
+            case MenuSubScreen::Settings:   renderSettingsScreen(ctx, out); break;
+            case MenuSubScreen::GameRules:  renderGameRulesScreen(ctx, out); break;
+            case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
+            case MenuSubScreen::About:      renderTextPage(ctx, content::aboutLines(), out); break;
+        }
+        if (!ctx.statusMessage.empty() && ctx.menu.subScreen != MenuSubScreen::Help && ctx.menu.subScreen != MenuSubScreen::About) {
+            out << " " << ctx.statusMessage << "\n";
+        }
+    } else if (ctx.state == AppState::InGame) {
+        renderGameScreen(ctx, board, hl, out);
+    } else if (ctx.state == AppState::InEditor) {
+        renderEditorScreen(ctx, board, hl, out);
     } else {
-        renderBoardScreen(ctx, board, hl, out);
+        renderAnalysisScreen(ctx, board, hl, out);
     }
 
-    // Single status line — no multi-sentence banners. Command output,
-    // move-result text ("Check, Black to move"), and errors all land here.
-    if (!ctx.statusMessage.empty()) {
-        out << " " << ctx.statusMessage << "\n";
-    }
-
-    if (ctx.drawOfferPending) {
-        out << " Draw offered — type y or n.\n";
-    }
-
-    out << "\n> " << std::flush;
     std::cout << out.str() << std::flush;
 }
 

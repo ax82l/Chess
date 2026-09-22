@@ -33,8 +33,13 @@ public:
     // Exports the current position as a FEN string.
     std::string toFEN() const;
 
-    // Returns the piece sitting on a square (NONE type if empty).
+    // Piece at a square (NONE type if empty).
     Piece pieceAt(Square sq) const { return squares_[sq]; }
+
+    // Directly places (or clears, with Piece{}) a piece on a square,
+    // bypassing move legality entirely. For the position editor only —
+    // never used during normal play.
+    void setPiece(Square sq, Piece p) { squares_[sq] = p; }
 
     Color sideToMove() const { return sideToMove_; }
 

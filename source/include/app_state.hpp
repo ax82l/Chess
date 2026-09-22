@@ -13,8 +13,8 @@ namespace chess {
 enum class AppState {
     MainMenu,
     InGame,
-    InEditor,     // currently: loads and previews a FEN position
-    InAnalysis    // reserved for future PGN analysis mode
+    InEditor,
+    InAnalysis
 };
 
 inline std::string appStateName(AppState s) {

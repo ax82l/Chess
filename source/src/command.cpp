@@ -91,8 +91,8 @@ CommandRouter::CommandRouter() {
             ctx.history.clear();
             ctx.result = GameResult::ONGOING;
             ctx.resultReason.clear();
-            ctx.drawOfferPending = false;
             ctx.selectedSquare.reset();
+            ctx.currentGameMode = GameMode::PvP;
             ctx.state = AppState::InGame;
             return {true, "New game started. White to move."};
         }
@@ -124,9 +124,11 @@ CommandRouter::CommandRouter() {
         false, {AppState::InGame},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
             if (ctx.result != GameResult::ONGOING) return {false, "The game has already ended."};
-            if (ctx.drawOfferPending) return {false, "A draw offer is already pending."};
-            ctx.drawOfferPending = true;
-            return {true, "Draw offered. Other side: type y or n."};
+            if (ctx.confirm.active()) return {false, "A confirmation is already pending."};
+            ctx.confirm.purpose = ConfirmPurpose::DrawOffer;
+            ctx.confirm.prompt = "Offer a draw?";
+            ctx.confirm.index = 0;
+            return {true, "Draw offered."};
         }
     });
 

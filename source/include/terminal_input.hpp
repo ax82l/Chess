@@ -46,10 +46,15 @@ private:
 // RAII cleanup (restoring the terminal) still runs.
 KeyPress readKey();
 
-// Reads a full line of manually-echoed text (used after 't' opens the
-// command line), terminated by Enter. Backspace edits in place. Ctrl+C
-// cancels and returns an empty string.
-std::string readCommandLine();
+// Reads a full line of manually-echoed text, terminated by Enter.
+// Backspace edits in place. Ctrl+C or Escape cancels (returns
+// cancelled=true); on cancel, any partial arrow-key escape sequence is
+// safely consumed so it doesn't leak into the next read.
+struct LineInput {
+    std::string text;
+    bool cancelled = false;
+};
+LineInput readLine();
 
 // True if stdin is a real interactive terminal. When false, the caller
 // should fall back to plain std::getline-based input (used automatically
