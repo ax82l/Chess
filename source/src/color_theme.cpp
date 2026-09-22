@@ -182,6 +182,12 @@ RGB enforcePieceLightnessSide(const RGB& color, bool isWhiteSide, double thresho
     return hslToRgb(hsl);
 }
 
+RGB cursorColor(const RGB& background) {
+    constexpr RGB BLACK{0, 0, 0};
+    constexpr RGB WHITE{255, 255, 255};
+    return (contrastRatio(BLACK, background) >= contrastRatio(WHITE, background)) ? BLACK : WHITE;
+}
+
 RGB ensureContrast(const RGB& color, const RGB& background, double minRatio) {
     if (contrastRatio(color, background) >= minRatio) return color;
 

@@ -12,6 +12,9 @@
 
 namespace chess::ui {
 
+enum class PieceShape { Normal, Letter, Blindfold };
+
+
 struct RGB {
     int r = 0, g = 0, b = 0;
 };
@@ -70,6 +73,13 @@ RGB ensureContrast(const RGB& color, const RGB& background, double minRatio = 1.
 // not just barely on the legal side of it.
 RGB enforcePieceLightnessSide(const RGB& color, bool isWhiteSide, double thresholdL, double margin = 0.04);
 
+// Picks whichever of pure black or pure white contrasts more strongly
+// against `background`. Used for the in-game square cursor overlay so it
+// stays readable no matter what's already highlighting that square (plain
+// square, last-move highlight, or check) without inventing a new hue that
+// could clash with a custom theme.
+RGB cursorColor(const RGB& background);
+
 // A full theme: the two board square colors, plus everything else derived
 // from them (and from the user's check-color preference, if any).
 struct Theme {
@@ -83,6 +93,7 @@ struct Theme {
     RGB pieceBoundary{0x7F, 0x7F, 0x7F};
     RGB whitePiecePreference{245, 245, 245};
     RGB blackPiecePreference{20, 20, 20};
+    PieceShape pieceShape = PieceShape::Normal;
 
     RGB lastMoveLight() const { return ensureContrast(deriveHighlight(lightSquare), lightSquare); }
     RGB lastMoveDark()  const { return ensureContrast(deriveHighlight(darkSquare), darkSquare); }

@@ -1,0 +1,59 @@
+// terminal_input.hpp
+// Chess by ax82l
+//
+// Reads single keypresses from the terminal without waiting for Enter, so
+// arrow keys can drive menu/board navigation directly. Falls back to
+// ordinary line input automatically when stdin isn't a real TTY (e.g. when
+// piping input for testing) so the rest of the app doesn't need to care.
+#pragma once
+#include <string>
+
+namespace chess::input {
+
+enum class Key {
+    None, Up, Down, Left, Right, Enter, Escape,
+    OpenCommandLine, // the 't' key
+    CtrlC,
+    Char             // any other printable character (rarely needed)
+};
+
+struct KeyPress {
+    Key key = Key::None;
+    char ch = 0; // populated when key == Key::Char
+};
+
+// RAII guard: puts the terminal into raw (non-canonical, non-echo) mode on
+// construction and restores the original settings on destruction — even on
+// early exit. No-op (safe) if stdin isn't a TTY.
+class RawModeGuard {
+public:
+    RawModeGuard();
+    ~RawModeGuard();
+    RawModeGuard(const RawModeGuard&) = delete;
+    RawModeGuard& operator=(const RawModeGuard&) = delete;
+
+    bool isTty() const { return isTty_; }
+
+private:
+    bool isTty_ = false;
+    bool applied_ = false;
+    void* savedTermios_ = nullptr; // opaque to avoid pulling <termios.h> into every includer
+};
+
+// Blocks until one logical keypress is available and returns it. Understands
+// arrow-key escape sequences (ESC [ A/B/C/D). Ctrl+C returns Key::CtrlC
+// instead of killing the process (ISIG is disabled in raw mode) so normal
+// RAII cleanup (restoring the terminal) still runs.
+KeyPress readKey();
+
+// Reads a full line of manually-echoed text (used after 't' opens the
+// command line), terminated by Enter. Backspace edits in place. Ctrl+C
+// cancels and returns an empty string.
+std::string readCommandLine();
+
+// True if stdin is a real interactive terminal. When false, the caller
+// should fall back to plain std::getline-based input (used automatically
+// by RawModeGuard, but exposed here too for callers that want to branch).
+bool stdinIsTty();
+
+} // namespace chess::input

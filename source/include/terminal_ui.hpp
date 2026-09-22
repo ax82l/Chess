@@ -27,15 +27,16 @@ struct BoardHighlights {
     std::optional<Square> lastMoveFrom;
     std::optional<Square> lastMoveTo;
     std::optional<Square> checkSquare;
-    std::vector<Square> legalDestinations; // only populated when the rule is on
+    std::vector<Square> legalDestinations; // only populated when relevant
+    std::optional<Square> cursorSquare;    // in-game arrow-key cursor
+    std::optional<Square> selectedSquare;  // the picked-up piece, if any
 };
 
-// If false, uses ASCII letters instead of unicode glyphs.
-void setUseUnicode(bool enabled);
-
-// Full-frame redraw: board + status/help line. Always redraws from the top
-// of the screen region (cursor home), never appends new scrollback lines.
+// Full-frame redraw. Dispatches internally based on ctx.state: the main
+// menu (and its "New Game" mode-select sub-screen) gets its own layout;
+// InGame/InEditor/InAnalysis get the board + a right-hand technical panel.
+// `board`/`highlights` are ignored when ctx.state == MainMenu.
 void renderFrame(const AppContext& ctx, const Board& boardToShow,
-                  const BoardHighlights& highlights, bool whiteAtBottom = true);
+                  const BoardHighlights& highlights);
 
 } // namespace chess::ui

@@ -28,20 +28,71 @@ namespace {
         if (v == "false" || v == "off" || v == "0" || v == "no") { out = false; return true; }
         return false;
     }
+
+    std::string joinFrom(const std::vector<std::string>& args, size_t startIdx) {
+        std::ostringstream out;
+        for (size_t i = startIdx; i < args.size(); i++) {
+            if (i > startIdx) out << " ";
+            out << args[i];
+        }
+        return out.str();
+    }
+
+    std::string formatHistory(const std::vector<HistoryEntry>& hist) {
+        std::ostringstream out;
+        for (size_t i = 0; i < hist.size(); i++) {
+            if (i % 2 == 0) out << (i / 2 + 1) << ". ";
+            out << hist[i].san << " ";
+        }
+        return out.str();
+    }
+
+    // Shared by /isan (analysis) — applies a sequence of SAN moves onto
+    // `board`, appending each to `history`. Stops at the first illegal move.
+    CommandOutcome applyMoveSequence(Board& board, std::vector<HistoryEntry>& history,
+                                      const std::vector<std::string>& tokens) {
+        int applied = 0;
+        for (const std::string& token : tokens) {
+            std::vector<Move> legalMoves = board.generateLegalMoves();
+            annotateCheckFlags(board, legalMoves);
+            auto matched = parseUserMove(token, legalMoves, board);
+            if (!matched) {
+                std::ostringstream msg;
+                msg << "Stopped at move " << (applied + 1) << " (\"" << token << "\"): not legal here. "
+                    << applied << " move(s) applied.";
+                return {applied > 0, msg.str()};
+            }
+            std::string san = moveToSAN(board, *matched, legalMoves);
+            Color mover = board.sideToMove();
+            UndoInfo undo;
+            board.makeMove(*matched, undo);
+            history.push_back(HistoryEntry{*matched, san, mover});
+            applied++;
+        }
+        std::ostringstream msg;
+        msg << "Applied " << applied << " move(s). FEN: " << board.toFEN();
+        return {true, msg.str()};
+    }
 }
 
 CommandRouter::CommandRouter() {
-    // --- /n (new game) ---
+    // --- /n (new game / restart / save-and-start, depending on where you are) ---
     registerCommand({
         "new", {"n"},
         "/n",
-        "Start a new game.",
-        false, {AppState::MainMenu, AppState::InGame},
+        "Menu/Game: start (or restart) a standard game. Editor: save the edited position and start from it.",
+        false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            ctx.board.setStartPosition();
+            if (ctx.state == AppState::InEditor) {
+                ctx.board = ctx.editorBoard;
+            } else {
+                ctx.board.setStartPosition();
+            }
             ctx.history.clear();
             ctx.result = GameResult::ONGOING;
             ctx.resultReason.clear();
+            ctx.drawOfferPending = false;
+            ctx.selectedSquare.reset();
             ctx.state = AppState::InGame;
             return {true, "New game started. White to move."};
         }
@@ -61,18 +112,21 @@ CommandRouter::CommandRouter() {
             ctx.result = (resigning == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
             ctx.resultReason = "resignation";
             std::string winner = (resigning == Color::WHITE) ? "Black" : "White";
-            return {true, winner + " wins by resignation. Type /n for a new game."};
+            return {true, winner + " wins by resignation."};
         }
     });
 
-    // --- /d (draw) ---
+    // --- /d (draw offer — resolved by a bare y/n from the other side, handled in main.cpp) ---
     registerCommand({
         "draw", {"d"},
         "/d",
-        "Offer a draw. (Not implemented yet — will require the other side's agreement.)",
+        "Offer a draw. The other side answers with a bare y or n.",
         false, {AppState::InGame},
-        [](AppContext&, const std::vector<std::string>&) -> CommandOutcome {
-            return {false, "Draw offers aren't implemented yet. Coming in a future version."};
+        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            if (ctx.result != GameResult::ONGOING) return {false, "The game has already ended."};
+            if (ctx.drawOfferPending) return {false, "A draw offer is already pending."};
+            ctx.drawOfferPending = true;
+            return {true, "Draw offered. Other side: type y or n."};
         }
     });
 
@@ -80,113 +134,158 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "fen", {},
         "/fen",
-        "Show the current position's FEN (in-game or in the editor).",
-        false, {AppState::InGame, AppState::InEditor},
+        "Show the current position's FEN.",
+        false, {AppState::InGame, AppState::InEditor, AppState::InAnalysis},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (!args.empty()) {
-                return {false, "/fen just shows the current FEN now. Use /e <fen-string> to load a new position."};
+                return {false, "/fen takes no arguments. Use /e (menu) or /ifen (editor/analysis) to load a position."};
             }
-            if (ctx.state == AppState::InGame) return {true, "FEN: " + ctx.board.toFEN()};
-            return {true, "FEN: " + ctx.editorBoard.toFEN()};
+            switch (ctx.state) {
+                case AppState::InGame:     return {true, "FEN: " + ctx.board.toFEN()};
+                case AppState::InEditor:   return {true, "FEN: " + ctx.editorBoard.toFEN()};
+                case AppState::InAnalysis: return {true, "FEN: " + ctx.analysisBoard.toFEN()};
+                default: return {false, "Not available here."};
+            }
         }
     });
 
-    // --- /e (editor: load a position from FEN) ---
+    // --- /e (menu: enter the editor by loading a FEN) ---
     registerCommand({
         "e", {"editor"},
         "/e <fen-string>",
         "Load a position into the editor from FEN.",
-        false, {AppState::MainMenu, AppState::InEditor},
+        false, {AppState::MainMenu},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            if (args.empty()) {
-                return {false, "Usage: /e <fen-string>"};
-            }
-            std::ostringstream joined;
-            for (size_t i = 0; i < args.size(); i++) {
-                if (i) joined << " ";
-                joined << args[i];
-            }
-            if (!ctx.editorBoard.loadFEN(joined.str())) {
+            if (args.empty()) return {false, "Usage: /e <fen-string>"};
+            if (!ctx.editorBoard.loadFEN(joinFrom(args, 0))) {
                 return {false, "That FEN string couldn't be parsed."};
             }
             ctx.state = AppState::InEditor;
-            ctx.editorHistory.clear();
-            return {true, "Position loaded into the editor. Use /san <move> <move> ... to add moves."};
+            return {true, "Position loaded into the editor."};
         }
     });
 
-    // --- /san (in-game: show move history. in-editor: append SAN moves) ---
+    // --- /ifen (editor/analysis: import a new FEN while already there) ---
+    registerCommand({
+        "ifen", {"importfen"},
+        "/ifen <fen-string>",
+        "Import a FEN into the editor or analysis position.",
+        false, {AppState::InEditor, AppState::InAnalysis},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            if (args.empty()) return {false, "Usage: /ifen <fen-string>"};
+            std::string fen = joinFrom(args, 0);
+            if (ctx.state == AppState::InEditor) {
+                if (!ctx.editorBoard.loadFEN(fen)) return {false, "That FEN string couldn't be parsed."};
+                return {true, "Editor position updated."};
+            }
+            if (!ctx.analysisBoard.loadFEN(fen)) return {false, "That FEN string couldn't be parsed."};
+            ctx.analysisHistory.clear();
+            return {true, "Analysis position updated."};
+        }
+    });
+
+    // --- /san (in-game: show move history. in-analysis: show move history) ---
     registerCommand({
         "san", {},
-        "/san [move move ...]",
-        "In-game: show the move list. In the editor: play a sequence of SAN moves onto the loaded position.",
-        false, {AppState::InGame, AppState::InEditor},
+        "/san",
+        "Show the move list.",
+        false, {AppState::InGame, AppState::InAnalysis},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            auto formatHistory = [](const std::vector<HistoryEntry>& hist) {
-                std::ostringstream out;
-                for (size_t i = 0; i < hist.size(); i++) {
-                    if (i % 2 == 0) out << (i / 2 + 1) << ". ";
-                    out << hist[i].san << " ";
-                }
-                return out.str();
-            };
-
-            if (ctx.state == AppState::InGame) {
-                if (!args.empty()) {
-                    return {false, "In-game, just type moves directly (no /san needed). "
-                                   "/san with move arguments only works in the editor."};
-                }
-                if (ctx.history.empty()) return {true, "No moves played yet."};
-                return {true, formatHistory(ctx.history)};
+            if (!args.empty()) {
+                return {false, ctx.state == AppState::InAnalysis
+                    ? "/san just shows the list here. Use /isan <move move ...> to add moves."
+                    : "In-game, just type moves directly — /san only shows the list."};
             }
-
-            // InEditor
-            if (args.empty()) {
-                if (ctx.editorHistory.empty()) return {true, "No moves added yet. Usage: /san e4 e5 Nf3 ..."};
-                return {true, formatHistory(ctx.editorHistory)};
-            }
-
-            int applied = 0;
-            for (const std::string& token : args) {
-                std::vector<Move> legalMoves = ctx.editorBoard.generateLegalMoves();
-                annotateCheckFlags(ctx.editorBoard, legalMoves);
-                auto matched = parseUserMove(token, legalMoves, ctx.editorBoard);
-                if (!matched) {
-                    std::ostringstream msg;
-                    msg << "Stopped at move " << (applied + 1) << " (\"" << token << "\"): not legal here. "
-                        << applied << " move(s) applied.";
-                    return {applied > 0, msg.str()};
-                }
-                std::string san = moveToSAN(ctx.editorBoard, *matched, legalMoves);
-                Color mover = ctx.editorBoard.sideToMove();
-                UndoInfo undo;
-                ctx.editorBoard.makeMove(*matched, undo);
-                ctx.editorHistory.push_back(HistoryEntry{*matched, san, mover});
-                applied++;
-            }
-            std::ostringstream msg;
-            msg << "Applied " << applied << " move(s). FEN: " << ctx.editorBoard.toFEN();
-            return {true, msg.str()};
+            const std::vector<HistoryEntry>& hist = (ctx.state == AppState::InGame) ? ctx.history : ctx.analysisHistory;
+            if (hist.empty()) return {true, "No moves yet."};
+            return {true, formatHistory(hist)};
         }
     });
 
-    // --- /piece (piece colors, bounded to their own half of the lightness scale) ---
+    // --- /isan (analysis: import/play a sequence of SAN moves) ---
     registerCommand({
-        "piece", {},
-        "/piece <white-hex> <black-hex>",
-        "Set piece colors. White always stays on the light side of the boundary, black on the dark side.",
-        true, {},
+        "isan", {"importsan"},
+        "/isan <move move ...>",
+        "Play a sequence of SAN moves onto the analysis position.",
+        false, {AppState::InAnalysis},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            if (args.empty()) return {false, "Usage: /isan e4 e5 Nf3 ..."};
+            return applyMoveSequence(ctx.analysisBoard, ctx.analysisHistory, args);
+        }
+    });
+
+    // --- /gm (game rule) ---
+    registerCommand({
+        "gm", {},
+        "/gm <rule> <value>",
+        "Set a game rule. Currently supported: showlegalmoves <true|false>.",
+        false, {AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.size() != 2) {
-                return {false, "Usage: /piece <white-hex> <black-hex>, e.g. /piece FFFFFF 111111"};
+                return {false, "Usage: /gm <rule> <value>. Example: /gm showlegalmoves true"};
             }
-            if (!ui::isValidHex(args[0]) || !ui::isValidHex(args[1])) {
-                return {false, "Both colors must be valid hex codes."};
+            std::string rule = toLower(args[0]);
+            if (rule == "variant") {
+                return {false, "Variant selection (Chess960, King of the Hill, etc.) is coming in v0.3.0."};
             }
-            ui::RGB whiteIn = ui::hexToRgb(args[0]);
-            ui::RGB blackIn = ui::hexToRgb(args[1]);
-            double threshold = ui::rgbToHsl(ctx.settings.theme.pieceBoundary).l;
+            if (rule == "showlegalmoves") {
+                bool value;
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for showlegalmoves."};
+                ctx.rules.showLegalMoves = value;
+                return {true, std::string("showlegalmoves set to ") + (value ? "true" : "false") + "."};
+            }
+            return {false, "Unknown rule: '" + args[0] + "'."};
+        }
+    });
 
+    // --- /s (settings overlay) ---
+    registerCommand({
+        "settings", {"s"},
+        "/s",
+        "Open settings (works from anywhere; /exit closes it and returns you here).",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            ctx.settingsOpen = true;
+            return {true, "Settings opened."};
+        }
+    });
+
+    // --- /theme (squares, pieces, and piece shape) ---
+    registerCommand({
+        "theme", {},
+        "/theme s|p ...",
+        "/theme s <light-hex> <dark-hex> | /theme p <white-hex> <black-hex> | /theme p shape <normal|letter|blindfold>",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            if (args.empty() || (args[0] != "s" && args[0] != "p")) {
+                return {false, "Usage: /theme s <light-hex> <dark-hex>  or  /theme p <white-hex> <black-hex>  or  /theme p shape <normal|letter|blindfold>"};
+            }
+
+            if (args[0] == "s") {
+                if (args.size() != 3 || !ui::isValidHex(args[1]) || !ui::isValidHex(args[2])) {
+                    return {false, "Usage: /theme s <light-hex> <dark-hex>, e.g. /theme s EBECD0 779556"};
+                }
+                ctx.settings.theme.lightSquare = ui::hexToRgb(args[1]);
+                ctx.settings.theme.darkSquare = ui::hexToRgb(args[2]);
+                return {true, "Square colors updated."};
+            }
+
+            // args[0] == "p"
+            if (args.size() == 3 && toLower(args[1]) == "shape") {
+                std::string shape = toLower(args[2]);
+                if (shape == "normal") ctx.settings.theme.pieceShape = ui::PieceShape::Normal;
+                else if (shape == "letter") ctx.settings.theme.pieceShape = ui::PieceShape::Letter;
+                else if (shape == "blindfold") ctx.settings.theme.pieceShape = ui::PieceShape::Blindfold;
+                else return {false, "Shape must be one of: normal, letter, blindfold."};
+                return {true, "Piece shape set to " + shape + "."};
+            }
+
+            if (args.size() != 3 || !ui::isValidHex(args[1]) || !ui::isValidHex(args[2])) {
+                return {false, "Usage: /theme p <white-hex> <black-hex>  or  /theme p shape <normal|letter|blindfold>"};
+            }
+            ui::RGB whiteIn = ui::hexToRgb(args[1]);
+            ui::RGB blackIn = ui::hexToRgb(args[2]);
+            double threshold = ui::rgbToHsl(ctx.settings.theme.pieceBoundary).l;
             bool whiteAdjusted = ui::rgbToHsl(whiteIn).l <= threshold;
             bool blackAdjusted = ui::rgbToHsl(blackIn).l >= threshold;
 
@@ -205,60 +304,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /gm (game rule) ---
-    registerCommand({
-        "gm", {},
-        "/gm <rule> <value>",
-        "Set a game rule. Currently supported: showlegalmoves <true|false>.",
-        false, {AppState::MainMenu, AppState::InGame},
-        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            if (args.size() != 2) {
-                return {false, "Usage: /gm <rule> <value>. Example: /gm showlegalmoves true"};
-            }
-            std::string rule = toLower(args[0]);
-            if (rule == "showlegalmoves") {
-                bool value;
-                if (!parseBool(args[1], value)) {
-                    return {false, "Expected true/false for showlegalmoves."};
-                }
-                ctx.rules.showLegalMoves = value;
-                return {true, std::string("showlegalmoves set to ") + (value ? "true" : "false") + "."};
-            }
-            return {false, "Unknown rule: '" + args[0] + "'."};
-        }
-    });
-
-    // --- /s (settings overlay) ---
-    registerCommand({
-        "settings", {"s"},
-        "/s",
-        "Open settings (works from anywhere; /exit closes it and returns you here).",
-        true, {},
-        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            ctx.settingsOpen = true;
-            return {true, "Settings opened. Try /theme <light-hex> <dark-hex>, or /exit to close."};
-        }
-    });
-
-    // --- /theme ---
-    registerCommand({
-        "theme", {},
-        "/theme <light-hex> <dark-hex>",
-        "Set board colors, e.g. /theme EBECD0 779556",
-        true, {},
-        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            if (args.size() != 2) {
-                return {false, "Usage: /theme <light-hex> <dark-hex>, e.g. /theme EBECD0 779556"};
-            }
-            if (!ui::isValidHex(args[0]) || !ui::isValidHex(args[1])) {
-                return {false, "Both colors must be valid hex codes (e.g. #EBECD0 or EBECD0)."};
-            }
-            ctx.settings.theme.lightSquare = ui::hexToRgb(args[0]);
-            ctx.settings.theme.darkSquare = ui::hexToRgb(args[1]);
-            return {true, "Theme updated."};
-        }
-    });
-
     // --- /exit ---
     registerCommand({
         "exit", {"quit"},
@@ -274,9 +319,8 @@ CommandRouter::CommandRouter() {
                 ctx.quitRequested = true;
                 return {true, "Goodbye."};
             }
-            // Leaving InGame this way abandons the game without recording a
-            // result. A confirmation prompt is a reasonable future addition.
             ctx.state = AppState::MainMenu;
+            ctx.selectedSquare.reset();
             return {true, "Returned to the main menu."};
         }
     });
@@ -289,11 +333,38 @@ CommandRouter::CommandRouter() {
         true, {},
         [this](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
             std::ostringstream out;
-            out << "Commands available in " << appStateName(ctx.state) << ":\n";
+            out << "Commands in " << appStateName(ctx.state) << ": ";
+            bool first = true;
             for (const CommandSpec* spec : commandsFor(ctx.state)) {
-                out << "  " << spec->syntax << " - " << spec->description << "\n";
+                if (!first) out << " | ";
+                out << spec->syntax;
+                first = false;
             }
             return {true, out.str()};
+        }
+    });
+
+    // --- /a (enter Analysis) ---
+    registerCommand({
+        "a", {"analysis"},
+        "/a",
+        "Menu: start a blank analysis session. Game: review the just-finished game in Analysis.",
+        false, {AppState::MainMenu, AppState::InGame},
+        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
+                return {false, "Finish the current game first (resign, checkmate, etc.) before entering Analysis."};
+            }
+            if (ctx.state == AppState::InGame) {
+                ctx.analysisBoard.setStartPosition();
+                UndoInfo undo;
+                for (const HistoryEntry& h : ctx.history) ctx.analysisBoard.makeMove(h.move, undo);
+                ctx.analysisHistory = ctx.history;
+            } else {
+                ctx.analysisBoard.setStartPosition();
+                ctx.analysisHistory.clear();
+            }
+            ctx.state = AppState::InAnalysis;
+            return {true, "Entered Analysis."};
         }
     });
 }

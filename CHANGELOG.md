@@ -1,48 +1,66 @@
 # CHANGELOG.md
 # Chess by ax82l
 
+## [0.2.0] - 2026-09-22
+### Added
+- **Raw-terminal input** (`termios`-based): arrow keys are read directly,
+  no Enter needed. Falls back gracefully — the same low-level reader works
+  identically whether stdin is a real TTY or a pipe.
+- Pressing **T** opens a one-line input for slash commands or a plain SAN
+  move (e.g. `e4`); Enter submits, Ctrl+C cancels, backspace edits in place.
+- **Nested main menu**, arrow/Enter driven, fixed in place:
+  - Root: New Game / Analysis / Theme / Settings / Help / About / Exit
+  - New Game → PvP / PvE / EvE mode row, with a contextual bottom bar
+    (Game rules, Edit board, Flip board — plus engine placeholders for
+    PvE/EvE, not functional yet since no engine import exists)
+- **In-game piece cursor**: arrow keys move a cursor around the board,
+  Enter picks up a piece (showing only *that* piece's legal destinations)
+  and Enter again on a destination commits the move. Cursor/selection are
+  drawn as a bracket (`[ ]` / `{ }`) whose color is picked from pure
+  black/white — whichever contrasts more against that square's current
+  background — so it's always readable without inventing a new theme color.
+- `/theme` now covers everything:
+  - `/theme s <light-hex> <dark-hex>` — square colors (was the old bare `/theme`)
+  - `/theme p <white-hex> <black-hex>` — piece colors, hard-bounded so white
+    can never cross into black's half of the lightness spectrum (boundary
+    `#7F7F7F` by default) and vice versa; adjustments are reported
+  - `/theme p shape <normal|letter|blindfold>` — piece rendering style
+  - `/piece` is gone — fully absorbed into `/theme p`
+- `/d` (draw) now actually works: offers a draw, then blocks all other
+  input until the other side presses a bare `y` or `n`
+- `/a` — enters Analysis: blank from the menu, or (only once a game has
+  ended) carries the finished game's move list in for review
+- `/ifen` (editor/analysis: import a FEN) and `/isan` (analysis: play a
+  sequence of SAN moves onto the position) — split out from the old
+  overloaded `/fen`/`/san` so each command does exactly one thing
+- Editor's `/n` now means "save this position and start playing it"
+- Command tables rewritten to match the four-mode spec exactly (MainMenu /
+  InGame / InEditor / InAnalysis each expose a different command set)
+- Right-hand technical panel next to the board — reserved layout for
+  analysis engine name, depth, and an eval bar (UI placeholders only; no
+  engine is wired in yet)
+- Status line is now always a single line ("White to move", "Check, Black
+  to move", "Illegal move", etc.) — no more multi-sentence banners outside
+  of `/help`
+
 ## [0.1.1] - 2026-09-21
 ### Added
-- Piece coloring via `/piece <white-hex> <black-hex>`, with a hard rule: white
-  pieces can never cross into black's half of the lightness spectrum and vice
-  versa. The boundary defaults to `#7F7F7F` (middle gray). Pick any hue/
-  saturation you want — only the lightness gets nudged back to the correct
-  side if you cross the line, and you're told when that happens.
-- Split `/fen` and `/e`:
-  - `/fen` is now read-only — shows the current position (in-game or editor)
-  - `/e <fen-string>` loads a new position into the editor (this used to be
-    part of `/fen`; separating them makes each command's job unambiguous)
-- `/san` now does double duty depending on where you are:
-  - In-game (no arguments): shows the move list, same as before
-  - In the editor: `/san e4 e5 Nf3 ...` plays a sequence of SAN moves onto
-    the loaded position, stopping and reporting exactly where it fails if a
-    move isn't legal
-- Editor now gets the same last-move and check highlighting as a live game
-
+- Piece coloring via `/piece` (later absorbed into `/theme p` in v0.2.0), bounded to a lightness half
+- Split `/fen` (read-only) and `/e` (load into editor)
+- `/san` extended to build a move sequence in the editor
+- Editor gets the same last-move/check highlighting as a live game
 ### Fixed
-- `/exit` chain confirmed and tested end-to-end: closes Settings first if
-  open, then leaves Editor/Game back to the Main Menu, then quits the
-  program from the Main Menu — verified this exact sequence works from any
-  starting point, including stacked cases like Settings-opened-during-a-game
-- The farewell message on `/exit` from the Main Menu wasn't actually being
-  shown (the program closed before that last frame rendered) — it now prints
-  after the terminal screen is restored to normal
+- `/exit` chain verified end-to-end (Settings → mode → menu → quit)
+- Farewell message now prints after the terminal screen is restored
 
 ## [0.1.0] - 2026-09-21
 ### Added
-- Application state machine: MainMenu / InGame / InEditor / InAnalysis (reserved for future PGN analysis)
-- Global Settings overlay (`/s`) — opens from any state, `/exit` closes it and returns you to exactly where you were
+- Application state machine: MainMenu / InGame / InEditor / InAnalysis
+- Global Settings overlay (`/s`)
 - Slash-command router with per-state permissions
-- Contextual `/help` — lists only the commands usable in the current state
-- Fully derived color/theme system (`color_theme.hpp/.cpp`):
-  - `/theme <light-hex> <dark-hex>` sets board colors from any hex code
-  - Last-move highlight is mathematically derived from each square's own color (hue shift)
-  - Check highlight uses an "escape from red" algorithm
-  - Legal-move indicator color is the midpoint between the derived light/dark highlight colors
-  - WCAG-style contrast guard nudges any derived color if it doesn't contrast enough against its background
-- Fixed-position terminal rendering using the alternate screen buffer (like vim/htop)
-- `/gm showlegalmoves true|false`
-- Move history tracking with `/san` move list and resignation (`/r`) result reporting
+- Fully derived color/theme system: last-move highlight, "escape from red"
+  check color, legal-move dot color, WCAG contrast guard
+- Fixed-position terminal rendering via the alternate screen buffer
 
 ## [0.0.0] - 2026-09-21
 ### Added
