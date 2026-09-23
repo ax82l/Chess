@@ -220,21 +220,26 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "gm", {},
         "/gm <rule> <value>",
-        "Set a game rule. Currently supported: showlegalmoves <true|false>.",
+        "Set a game rule: show_legal_moves <true|false> or show_all_legal_moves <true|false>.",
         false, {AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.size() != 2) {
-                return {false, "Usage: /gm <rule> <value>. Example: /gm showlegalmoves true"};
+                return {false, "Usage: /gm <rule> <value>. Example: /gm show_legal_moves true"};
             }
             std::string rule = toLower(args[0]);
             if (rule == "variant") {
                 return {false, "Variant selection (Chess960, King of the Hill, etc.) is coming in v0.3.0."};
             }
-            if (rule == "showlegalmoves") {
-                bool value;
-                if (!parseBool(args[1], value)) return {false, "Expected true/false for showlegalmoves."};
+            bool value;
+            if (rule == "show_legal_moves") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for show_legal_moves."};
                 ctx.rules.showLegalMoves = value;
-                return {true, std::string("showlegalmoves set to ") + (value ? "true" : "false") + "."};
+                return {true, std::string("show_legal_moves set to ") + (value ? "true" : "false") + "."};
+            }
+            if (rule == "show_all_legal_moves") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for show_all_legal_moves."};
+                ctx.rules.showAllLegalMoves = value;
+                return {true, std::string("show_all_legal_moves set to ") + (value ? "true" : "false") + "."};
             }
             return {false, "Unknown rule: '" + args[0] + "'."};
         }

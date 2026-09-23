@@ -53,6 +53,10 @@ namespace {
                != hl.legalDestinations.end();
     }
 
+    std::string colorizeState(bool on) {
+        return on ? (std::string("\033[32m") + "ON" + RESET) : (std::string("\033[31m") + "OFF" + RESET);
+    }
+
     std::string mainMenuItemLabel(MainMenuItem item) {
         switch (item) {
             case MainMenuItem::NewGame:  return "New Game";
@@ -75,9 +79,9 @@ namespace {
         return "?";
     }
 
-    std::vector<std::string> bottomBarItemsFor(GameMode mode) {
+    std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
         std::vector<std::string> items = {"Game rules", "Edit board"};
-        if (mode == GameMode::PvP) items.push_back("Flip board");
+        if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
         if (mode == GameMode::PvE) items.push_back("Choose engine");
         if (mode == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
         items.push_back("Exit");
@@ -153,7 +157,7 @@ namespace {
             out << "   ";
         }
         out << "\n\n ";
-        std::vector<std::string> items = bottomBarItemsFor(ctx.menu.modeSelection);
+        std::vector<std::string> items = bottomBarItemsFor(ctx, ctx.menu.modeSelection);
         for (size_t i = 0; i < items.size(); i++) {
             bool selected = (ctx.menu.modeBarIndex == static_cast<int>(i));
             out << (selected ? BOLD : "") << (selected ? "[" : " ") << items[i]
@@ -193,7 +197,7 @@ namespace {
     }
 
     void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
-        std::vector<std::string> labels = {"(No settings yet - more coming soon)", "Exit"};
+        std::vector<std::string> labels = {"Save Settings", "Exit"};
         out << " Settings\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.settingsList.index);
@@ -204,13 +208,14 @@ namespace {
 
     void renderGameRulesScreen(const AppContext& ctx, std::ostringstream& out) {
         std::vector<std::string> labels = {
-            std::string("Show legal moves: ") + (ctx.rules.showLegalMoves ? "on" : "off"),
+            "Show legal moves: " + colorizeState(ctx.rules.showLegalMoves),
+            "Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves),
             "Exit"
         };
         out << " Game Rules\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+            out << (selected ? "  > " : "    ") << labels[i] << "\n";
         }
         out << "\n Arrows to move, Enter to toggle, Escape to go back.\n";
     }
@@ -233,37 +238,55 @@ namespace {
         out << "\n   Arrows to choose, Enter to confirm.\n";
     }
 
-    void renderChat(const AppContext& ctx, std::ostringstream& out) {
-        out << " Command line  (Escape to close)\n\n";
-        constexpr size_t kVisible = 16;
-        size_t start = ctx.chat.lines.size() > kVisible ? ctx.chat.lines.size() - kVisible : 0;
-        for (size_t i = start; i < ctx.chat.lines.size(); i++) out << " " << ctx.chat.lines[i] << "\n";
-        out << "\n > ";
+    void renderChatPromptSuffix(const AppContext& ctx, std::ostringstream& out) {
+        if (ctx.chatOpen) out << "\n> ";
     }
 
     void renderGameScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  In Game\n\n";
 
         std::vector<std::string> panel;
-        std::vector<std::string> actionLabels = {"Resign", "Draw", "New game"};
+        std::vector<std::string> actionLabels = (ctx.result == GameResult::ONGOING)
+            ? std::vector<std::string>{"Resign", "Draw", "New game"}
+            : std::vector<std::string>{"New game", "Exit"};
         for (size_t i = 0; i < actionLabels.size(); i++) {
             bool selected = ctx.gameMenu.focused && ctx.gameMenu.list.index == static_cast<int>(i);
             panel.push_back((selected ? "> " : "  ") + actionLabels[i]);
         }
-        panel.push_back("");
-        panel.push_back("Analysis engine: none");
-        panel.push_back("Depth: -");
-        panel.push_back("Eval: --");
-        panel.push_back("[--------------------]");
+        if (ctx.analysisEngineSelected) {
+            panel.push_back("");
+            panel.push_back("Analysis engine: none");
+            panel.push_back("Depth: -");
+            panel.push_back("Eval: --");
+            panel.push_back("[--------------------]");
+        }
 
         drawBoardGrid(ctx, board, hl, out, panel);
 
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
-        out << "\n> ";
     }
 
     void renderEditorScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  Editor\n\n";
+
+        if (ctx.editorCastling.active) {
+            std::vector<std::string> labels = {
+                "White O-O:   " + colorizeState(board.castleRightWK()),
+                "White O-O-O: " + colorizeState(board.castleRightWQ()),
+                "Black O-O:   " + colorizeState(board.castleRightBK()),
+                "Black O-O-O: " + colorizeState(board.castleRightBQ()),
+                "Exit"
+            };
+            out << " Castling rights  (raw permissions — not tied to rook position)\n\n";
+            for (size_t i = 0; i < labels.size(); i++) {
+                bool selected = (static_cast<int>(i) == ctx.editorCastling.list.index);
+                out << (selected ? "  > " : "    ") << labels[i] << "\n";
+            }
+            if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
+            out << "\n Arrows to move, Enter to toggle, Escape to go back.\n";
+            return;
+        }
+
         std::vector<std::string> blank;
         drawBoardGrid(ctx, board, hl, out, blank);
 
@@ -279,23 +302,26 @@ namespace {
         };
         rowLine(0, {"K","Q","R","B","N","P"});
         rowLine(1, {"k","q","r","b","n","p"});
-        rowLine(2, {"Trash","ClearAll","ImportFEN","Exit"});
+        rowLine(2, {"Trash","ClearAll","ImportFEN","Save&Play","Castling","Exit"});
 
         if (ctx.editorPalette.trashArmed) out << " Armed: Trash (Enter on a square removes its piece)\n";
         else if (ctx.editorPalette.armedPiece.has_value()) {
             Piece p = *ctx.editorPalette.armedPiece;
-            out << " Armed: " << (p.color == Color::WHITE ? "White " : "Black ") << pieceToChar(p.type) << "\n";
+            out << " Armed: " << (p.color == Color::WHITE ? "White " : "Black ") << pieceToChar(p.type);
+            if (ctx.editorPalette.armedFromBoardSquare.has_value()) out << " (from the board)";
+            out << "\n";
         }
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
-        out << "\n> ";
     }
 
     void renderAnalysisScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  Analysis\n\n";
-        std::vector<std::string> panel = {"Analysis engine: none", "Depth: -", "Eval: --", "[--------------------]"};
+        std::vector<std::string> panel;
+        if (ctx.analysisEngineSelected) {
+            panel = {"Analysis engine: none", "Depth: -", "Eval: --", "[--------------------]"};
+        }
         drawBoardGrid(ctx, board, hl, out, panel);
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
-        out << "\n> ";
     }
 }
 
@@ -308,8 +334,6 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
 
     if (ctx.confirm.active()) {
         renderConfirm(ctx, out);
-    } else if (ctx.chat.open) {
-        renderChat(ctx, out);
     } else if (ctx.state == AppState::MainMenu) {
         switch (ctx.menu.subScreen) {
             case MenuSubScreen::None:       renderMainMenuRoot(ctx, out); break;
@@ -331,6 +355,7 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
         renderAnalysisScreen(ctx, board, hl, out);
     }
 
+    if (!ctx.confirm.active()) renderChatPromptSuffix(ctx, out);
     std::cout << out.str() << std::flush;
 }
 

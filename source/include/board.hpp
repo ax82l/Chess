@@ -41,6 +41,22 @@ public:
     // never used during normal play.
     void setPiece(Square sq, Piece p) { squares_[sq] = p; }
 
+    // Raw castling-rights flags, for the editor. These are plain FEN-style
+    // permissions ("this side hasn't moved that rook/king yet"), not a
+    // check that a rook is literally sitting in a corner — matches how a
+    // FEN's KQkq field works, and stays correct even for a hand-edited or
+    // Chess960-style setup. Actual castling *move generation* still
+    // assumes the standard corner squares (full Chess960 castling is
+    // future work, tracked as a known limitation).
+    bool castleRightWK() const { return castleWK_; }
+    bool castleRightWQ() const { return castleWQ_; }
+    bool castleRightBK() const { return castleBK_; }
+    bool castleRightBQ() const { return castleBQ_; }
+    void setCastleRightWK(bool v) { castleWK_ = v; }
+    void setCastleRightWQ(bool v) { castleWQ_ = v; }
+    void setCastleRightBK(bool v) { castleBK_ = v; }
+    void setCastleRightBQ(bool v) { castleBQ_ = v; }
+
     Color sideToMove() const { return sideToMove_; }
 
     // Generates every fully legal move for the side to move

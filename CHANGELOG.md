@@ -1,6 +1,50 @@
 # CHANGELOG.md
 # Chess by ax82l
 
+## [0.2.2] - 2026-09-23
+### Added
+- **Save Settings**: the Settings screen now actually does something — Enter
+  on "Save Settings" writes the theme to a plain text file in your home
+  directory (`~/.chess_by_ax82l_settings.txt`). It's loaded back
+  automatically on the next launch, no action needed.
+- **Editor: pick up an existing piece from the board itself**, not just
+  from the palette — move the cursor onto any piece, press Enter to pick
+  it up, move elsewhere, press Enter again to drop it. Placing it back on
+  its own square cancels the pick-up.
+- **Editor: Save & Play** — a new palette action that starts a game from
+  the edited position directly, so you don't have to lose your edits by
+  going through Exit.
+- **Editor: castling rights** — a small toggle screen (reached from the
+  palette) for White/Black kingside/queenside rights. These are raw
+  FEN-style permission flags, not tied to a rook literally sitting in a
+  corner, so they stay correct even for a hand-edited or Chess960-style
+  setup (full Chess960 castling *move generation* is still future work).
+- **New game rule split**: `showlegalmoves` is now two independent rules:
+  - `show_legal_moves` (default **on**): dots on the legal destinations of
+    whichever piece is currently picked up.
+  - `show_all_legal_moves` (default off): dots on every legal destination
+    for the side to move, even with nothing picked up — this is the old
+    pre-0.2.2 "showlegalmoves" behavior, kept under its own name.
+- **End-of-game Exit, reachable by cursor**: once a game ends (win, loss,
+  draw, resignation), the side panel switches to just New game / Exit —
+  no more being stuck until you type `/exit`.
+- The eval/depth panel (Analysis engine / Depth / Eval / bar) is now
+  hidden entirely until an engine is actually selected — it was always
+  showing "none" placeholders before, since no engine import exists yet.
+- Color-coded ON/OFF everywhere there's a toggle: green for on, red for
+  off — Flip board, Show legal moves, Show all legal moves, and any
+  future toggle in the same style.
+
+### Fixed
+- **The command line (T) no longer takes over the whole screen.** It now
+  renders as a "> " prompt on top of whatever's already showing — the
+  board stays fully visible while you type moves or commands — and stays
+  open across multiple lines until Escape, exactly as intended in 0.2.1.
+- A second bug caught by testing: the Editor's castling-rights screen
+  wasn't displaying command results (e.g. `/fen` while inside it produced
+  no visible output) because that screen's renderer forgot to print the
+  status line. Fixed.
+
 ## [0.2.1] - 2026-09-22
 ### Added
 - The cursor now reaches almost everything a command could already do —
@@ -145,3 +189,4 @@
 - SAN + coordinate move input
 - Unicode board rendering
 - IChessEngine interface + placeholder builtin engine
+

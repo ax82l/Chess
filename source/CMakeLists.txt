@@ -16,6 +16,7 @@ add_executable(chess_tui
     src/color_theme.cpp
     src/command.cpp
     src/terminal_input.cpp
+    src/settings_persistence.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)

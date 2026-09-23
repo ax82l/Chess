@@ -87,21 +87,22 @@ struct EditorPalette {
     int row = 0;    // 0 = white pieces, 1 = black pieces, 2 = actions
     int col = 0;
     std::optional<Piece> armedPiece; // piece about to be placed on Enter
+    std::optional<Square> armedFromBoardSquare; // set if picked up from the board itself, not the palette
     bool trashArmed = false;         // Enter on the board deletes instead
 };
 
-// The persistent command/chat log opened by pressing T. Stays open across
-// multiple typed lines until Escape closes it.
-struct ChatLog {
-    bool open = false;
-    std::vector<std::string> lines;
-
-    void push(const std::string& line) {
-        lines.push_back(line);
-        constexpr size_t kMaxLines = 300;
-        if (lines.size() > kMaxLines) lines.erase(lines.begin(), lines.begin() + (lines.size() - kMaxLines));
-    }
+// Editor's castling-rights toggle sub-screen (reached from the palette's
+// action row). These are raw FEN-style permission flags, not tied to a
+// rook actually sitting in a corner — see Board::setCastleRight*.
+struct EditorCastlingScreen {
+    bool active = false;
+    CursorList list; // 0=White O-O, 1=White O-O-O, 2=Black O-O, 3=Black O-O-O, 4=Exit
 };
+
+// The command line, opened by pressing T. Renders on top of whatever
+// screen is already showing (board, menu, ...) with a "> " prompt, instead
+// of replacing it — so you can still see the board while typing moves.
+// Closed by Escape (or Ctrl+C on an empty line).
 
 struct AppContext {
     AppState state = AppState::MainMenu;
@@ -118,7 +119,7 @@ struct AppContext {
     GameRules rules;
     Settings settings;
     MenuNavState menu;
-    ChatLog chat;
+    bool chatOpen = false;
     ConfirmDialog confirm;
 
     Square cursorSquare = 4;
@@ -127,6 +128,11 @@ struct AppContext {
 
     Board editorBoard;
     EditorPalette editorPalette;
+    EditorCastlingScreen editorCastling;
+
+    // True once an analysis engine is actually selected — always false
+    // until engine import exists. Gates the eval/depth panel's visibility.
+    bool analysisEngineSelected = false;
 
     Board analysisBoard;
     std::vector<HistoryEntry> analysisHistory;

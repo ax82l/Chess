@@ -30,12 +30,16 @@ inline std::string appStateName(AppState s) {
 // Per-session game rules, toggled via /gm. Kept as a flat struct so new
 // rules are just new fields — no other system needs to change to add one.
 struct GameRules {
-    // NOTE (known scope limitation for v0.1.0): this is a single shared
-    // flag rather than per-color. In hotseat PvP both players currently
-    // share the same "show legal moves" setting. Per-player visibility
-    // is a reasonable future addition once there's a reason to hide the
-    // board between turns (e.g. a "pass the phone" privacy mode).
-    bool showLegalMoves = false;
+    // NOTE (known scope limitation): a single shared pair of flags rather
+    // than per-color. In hotseat PvP both players share these settings.
+    //
+    // showLegalMoves: dots on the destinations of whichever piece is
+    // currently picked up (selected). Independent of showAllLegalMoves.
+    bool showLegalMoves = true;
+    // showAllLegalMoves: dots on every legal destination for the side to
+    // move, even with nothing picked up yet. This is the old (pre-0.2.2)
+    // behavior of "showlegalmoves", split out under its own name.
+    bool showAllLegalMoves = false;
 };
 
 // Everything /theme and future /settings controls live here.

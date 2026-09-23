@@ -14,6 +14,7 @@
 #include "command.hpp"
 #include "content_text.hpp"
 #include "notation.hpp"
+#include "settings_persistence.hpp"
 #include "terminal_input.hpp"
 #include "terminal_ui.hpp"
 
@@ -69,8 +70,8 @@ std::string autoStatusLine(const AppContext& ctx, const Board& board, bool inChe
 }
 
 // Runs one typed line (command or SAN move) through the router, falling
-// back to move parsing. Used by both the chat overlay and the editor's
-// Import FEN box.
+// back to move parsing. Used by the persistent command line (T) and the
+// editor's Import FEN box.
 std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::vector<Move>& legalMoves,
                               const std::string& typed) {
     CommandOutcome outcome;
@@ -85,24 +86,6 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
         return "Illegal move";
     }
     return "";
-}
-
-// The command line (T): stays open, echoing a running log, until Escape.
-void runChat(AppContext& ctx, CommandRouter& router, const std::vector<Move>& legalMoves) {
-    ctx.chat.open = true;
-    while (ctx.chat.open) {
-        Board dummy;
-        ui::BoardHighlights noHighlights;
-        ui::renderFrame(ctx, dummy, noHighlights);
-
-        input::LineInput line = input::readLine();
-        if (line.cancelled) { ctx.chat.open = false; break; }
-        if (line.text.empty()) continue;
-
-        ctx.chat.push("> " + line.text);
-        std::string result = processTypedLine(ctx, router, legalMoves, line.text);
-        if (!result.empty()) ctx.chat.push(result);
-    }
 }
 
 // --- Main menu: root list ---
@@ -279,27 +262,28 @@ void handleThemeFieldEdit(AppContext& ctx) {
     }
 }
 
-// --- Settings screen (placeholder) ---
+// --- Settings screen ---
 void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
     if (kp.key == Key::Up)   { ctx.menu.settingsList.move(-1, 2); return; }
     if (kp.key == Key::Down) { ctx.menu.settingsList.move(1, 2); return; }
     if (kp.key != Key::Enter) return;
-    if (ctx.menu.settingsList.index == 1) ctx.menu.subScreen = MenuSubScreen::None;
-    else ctx.statusMessage = "Nothing to configure yet.";
+    if (ctx.menu.settingsList.index == 0) {
+        ctx.statusMessage = saveSettings(ctx.settings) ? "Settings saved." : "Couldn't save settings (no writable HOME?).";
+    } else {
+        ctx.menu.subScreen = MenuSubScreen::None;
+    }
 }
 
 // --- Game Rules screen ---
 void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::ModeSelect; return; }
-    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 2); return; }
-    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, 2); return; }
+    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 3); return; }
+    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, 3); return; }
     if (kp.key != Key::Enter) return;
-    if (ctx.menu.gameRulesList.index == 0) {
-        ctx.rules.showLegalMoves = !ctx.rules.showLegalMoves;
-    } else {
-        ctx.menu.subScreen = MenuSubScreen::ModeSelect;
-    }
+    if (ctx.menu.gameRulesList.index == 0) ctx.rules.showLegalMoves = !ctx.rules.showLegalMoves;
+    else if (ctx.menu.gameRulesList.index == 1) ctx.rules.showAllLegalMoves = !ctx.rules.showAllLegalMoves;
+    else ctx.menu.subScreen = MenuSubScreen::ModeSelect;
 }
 
 // --- Help / About: shared scrollable-text handler ---
@@ -349,13 +333,28 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
 
 // --- In-game: piece cursor and the Resign/Draw/New game panel ---
 void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, const std::vector<Move>& legalMoves) {
+    bool gameOver = (ctx.result != GameResult::ONGOING);
+    if (gameOver) ctx.gameMenu.focused = true; // nothing left to do on the board itself
+
     if (ctx.gameMenu.focused) {
-        if (kp.key == Key::Up)   { ctx.gameMenu.list.move(-1, 3); return; }
-        if (kp.key == Key::Down) { ctx.gameMenu.list.move(1, 3); return; }
-        if (kp.key == Key::Left || kp.key == Key::Escape) { ctx.gameMenu.focused = false; return; }
+        int itemCount = gameOver ? 2 : 3;
+        if (kp.key == Key::Up)   { ctx.gameMenu.list.move(-1, itemCount); return; }
+        if (kp.key == Key::Down) { ctx.gameMenu.list.move(1, itemCount); return; }
+        if ((kp.key == Key::Left || kp.key == Key::Escape) && !gameOver) { ctx.gameMenu.focused = false; return; }
         if (kp.key != Key::Enter) return;
 
         CommandOutcome outcome;
+        if (gameOver) {
+            if (ctx.gameMenu.list.index == 0) { // New game
+                router.tryHandle("/n", ctx, outcome);
+                ctx.statusMessage = outcome.message;
+                ctx.gameMenu.focused = false;
+            } else { // Exit
+                router.tryHandle("/exit", ctx, outcome);
+                ctx.statusMessage = outcome.message;
+            }
+            return;
+        }
         if (ctx.gameMenu.list.index == 0) { // Resign
             router.tryHandle("/r", ctx, outcome);
             ctx.statusMessage = outcome.message;
@@ -404,6 +403,23 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
     else ctx.selectedSquare.reset();
 }
 
+// --- Editor: castling-rights toggle sub-screen ---
+void handleEditorCastlingKey(AppContext& ctx, const KeyPress& kp) {
+    if (kp.key == Key::Escape) { ctx.editorCastling.active = false; return; }
+    if (kp.key == Key::Up)   { ctx.editorCastling.list.move(-1, 5); return; }
+    if (kp.key == Key::Down) { ctx.editorCastling.list.move(1, 5); return; }
+    if (kp.key != Key::Enter) return;
+
+    Board& b = ctx.editorBoard;
+    switch (ctx.editorCastling.list.index) {
+        case 0: b.setCastleRightWK(!b.castleRightWK()); break;
+        case 1: b.setCastleRightWQ(!b.castleRightWQ()); break;
+        case 2: b.setCastleRightBK(!b.castleRightBK()); break;
+        case 3: b.setCastleRightBQ(!b.castleRightBQ()); break;
+        case 4: ctx.editorCastling.active = false; break;
+    }
+}
+
 // --- Editor: board cursor + piece palette ---
 void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (!ctx.editorPalette.focused) {
@@ -414,6 +430,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         }
         if (kp.key == Key::Escape) {
             ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromBoardSquare.reset();
             ctx.editorPalette.trashArmed = false;
             return;
         }
@@ -423,27 +440,54 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             ctx.editorBoard.setPiece(ctx.cursorSquare, Piece{});
             return;
         }
-        if (ctx.editorPalette.armedPiece.has_value()) {
-            Piece p = *ctx.editorPalette.armedPiece;
-            if (p.type == PieceType::KING) {
-                Square existing = ctx.editorBoard.kingSquare(p.color);
-                if (existing != NO_SQUARE && existing != ctx.cursorSquare) {
-                    ctx.statusMessage = "Only one king per color.";
-                    return;
-                }
+
+        if (!ctx.editorPalette.armedPiece.has_value()) {
+            // Nothing armed yet: pick up whatever's on this square (if
+            // anything) straight off the board, so pieces can be moved
+            // from one square to another, not just placed fresh from the
+            // palette.
+            Piece existing = ctx.editorBoard.pieceAt(ctx.cursorSquare);
+            if (!existing.isEmpty()) {
+                ctx.editorPalette.armedPiece = existing;
+                ctx.editorPalette.armedFromBoardSquare = ctx.cursorSquare;
             }
-            if (p.type == PieceType::PAWN && (rankOf(ctx.cursorSquare) == 0 || rankOf(ctx.cursorSquare) == 7)) {
-                ctx.statusMessage = "Pawns can't be placed on the back rank.";
+            return;
+        }
+
+        // Something is armed (from the palette or picked up off the board):
+        // try to place it here.
+        Square source = ctx.editorPalette.armedFromBoardSquare.value_or(NO_SQUARE);
+        if (ctx.cursorSquare == source) { // placed back on itself: just cancel
+            ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromBoardSquare.reset();
+            return;
+        }
+
+        Piece p = *ctx.editorPalette.armedPiece;
+        if (p.type == PieceType::KING) {
+            Square existingKing = ctx.editorBoard.kingSquare(p.color);
+            if (existingKing != NO_SQUARE && existingKing != ctx.cursorSquare && existingKing != source) {
+                ctx.statusMessage = "Only one king per color.";
                 return;
             }
-            ctx.editorBoard.setPiece(ctx.cursorSquare, p);
-            ctx.statusMessage.clear();
         }
+        if (p.type == PieceType::PAWN && (rankOf(ctx.cursorSquare) == 0 || rankOf(ctx.cursorSquare) == 7)) {
+            ctx.statusMessage = "Pawns can't be placed on the back rank.";
+            return;
+        }
+
+        ctx.editorBoard.setPiece(ctx.cursorSquare, p);
+        if (ctx.editorPalette.armedFromBoardSquare.has_value()) {
+            ctx.editorBoard.setPiece(*ctx.editorPalette.armedFromBoardSquare, Piece{});
+        }
+        ctx.editorPalette.armedPiece.reset();
+        ctx.editorPalette.armedFromBoardSquare.reset();
+        ctx.statusMessage.clear();
         return;
     }
 
     // Palette focused
-    static const int rowWidth[3] = {6, 6, 4};
+    static const int rowWidth[3] = {6, 6, 6};
     if (kp.key == Key::Up) {
         if (ctx.editorPalette.row == 0) { ctx.editorPalette.focused = false; return; }
         ctx.editorPalette.row--;
@@ -470,16 +514,18 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         };
         Color color = (row == 0) ? Color::WHITE : Color::BLACK;
         ctx.editorPalette.armedPiece = Piece{typesByCol[col], color};
+        ctx.editorPalette.armedFromBoardSquare.reset();
         ctx.editorPalette.trashArmed = false;
         return;
     }
 
-    // row == 2: Trash / ClearAll / ImportFEN / Exit
+    // row == 2: Trash / ClearAll / ImportFEN / Save&Play / Castling / Exit
     CommandOutcome outcome;
     switch (col) {
         case 0:
             ctx.editorPalette.trashArmed = true;
             ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromBoardSquare.reset();
             break;
         case 1:
             ctx.confirm.purpose = ConfirmPurpose::ClearBoard;
@@ -496,7 +542,16 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             }
             break;
         }
-        case 3:
+        case 3: // Save & Play
+            router.tryHandle("/n", ctx, outcome);
+            ctx.statusMessage = outcome.message;
+            ctx.editorPalette = EditorPalette{};
+            break;
+        case 4: // Castling rights
+            ctx.editorCastling.active = true;
+            ctx.editorCastling.list.index = 0;
+            break;
+        case 5: // Exit
             router.tryHandle("/exit", ctx, outcome);
             ctx.statusMessage = outcome.message;
             ctx.editorPalette = EditorPalette{};
@@ -509,6 +564,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
 int main() {
     AppContext ctx;
     CommandRouter router;
+    loadSettings(ctx.settings); // silently keeps defaults if no file exists yet
 
     {
     ScreenGuard screenGuard;
@@ -539,8 +595,10 @@ int main() {
             if (inCheck) highlights.checkSquare = ctx.board.kingSquare(ctx.board.sideToMove());
 
             if (ctx.selectedSquare.has_value()) {
-                for (const Move& m : legalMoves) if (m.from == *ctx.selectedSquare) highlights.legalDestinations.push_back(m.to);
-            } else if (ctx.rules.showLegalMoves) {
+                if (ctx.rules.showLegalMoves) {
+                    for (const Move& m : legalMoves) if (m.from == *ctx.selectedSquare) highlights.legalDestinations.push_back(m.to);
+                }
+            } else if (ctx.rules.showAllLegalMoves) {
                 for (const Move& m : legalMoves) highlights.legalDestinations.push_back(m.to);
             }
             if (!ctx.gameMenu.focused) highlights.cursorSquare = ctx.cursorSquare;
@@ -573,11 +631,21 @@ int main() {
         ui::renderFrame(ctx, activeBoard, highlights);
         ctx.statusMessage.clear();
 
+        // While the command line is open, read a whole line instead of a
+        // single key — but the screen behind it (board/menu/whatever) was
+        // just rendered normally above, so it stays visible underneath.
+        if (ctx.chatOpen) {
+            input::LineInput line = input::readLine();
+            if (line.cancelled) { ctx.chatOpen = false; continue; }
+            if (!line.text.empty()) ctx.statusMessage = processTypedLine(ctx, router, legalMoves, line.text);
+            continue;
+        }
+
         KeyPress kp = input::readKey();
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
 
-        if (kp.key == Key::OpenCommandLine) { runChat(ctx, router, legalMoves); continue; }
         if (ctx.confirm.active()) { handleConfirmKey(ctx, kp); continue; }
+        if (kp.key == Key::OpenCommandLine) { ctx.chatOpen = true; continue; }
         if (kp.key == Key::CtrlC) {
             if (ctx.selectedSquare.has_value()) ctx.selectedSquare.reset();
             else if (ctx.gameMenu.focused) ctx.gameMenu.focused = false;
@@ -605,12 +673,16 @@ int main() {
             continue;
         }
 
-        if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
+        if (ctx.state == AppState::InGame) {
             handleGameKey(ctx, router, kp, legalMoves);
             continue;
         }
         if (ctx.state == AppState::InEditor) {
-            handleEditorKey(ctx, router, kp);
+            if (ctx.editorCastling.active) {
+                handleEditorCastlingKey(ctx, kp);
+            } else {
+                handleEditorKey(ctx, router, kp);
+            }
             continue;
         }
         // InAnalysis / a finished InGame: no cursor interactions defined
