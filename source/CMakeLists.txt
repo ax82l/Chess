@@ -17,6 +17,9 @@ add_executable(chess_tui
     src/command.cpp
     src/terminal_input.cpp
     src/settings_persistence.cpp
+    src/mate_finder.cpp
+    src/mate_search.cpp
+    src/puzzle_gen.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)

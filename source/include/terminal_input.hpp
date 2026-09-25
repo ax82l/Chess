@@ -14,7 +14,8 @@ enum class Key {
     None, Up, Down, Left, Right, Enter, Escape,
     OpenCommandLine, // the 't' key
     CtrlC,
-    Char             // any other printable character (rarely needed)
+    Char,            // any other printable character (rarely needed)
+    Timeout          // readKey(timeoutMs) returns this when no key arrived in time
 };
 
 struct KeyPress {
@@ -40,11 +41,13 @@ private:
     void* savedTermios_ = nullptr; // opaque to avoid pulling <termios.h> into every includer
 };
 
-// Blocks until one logical keypress is available and returns it. Understands
+// Blocks until one logical keypress is available and returns it (when
+// timeoutMs < 0, the default) — or, when timeoutMs >= 0, waits at most that
+// many milliseconds and returns Key::Timeout if nothing arrived. Understands
 // arrow-key escape sequences (ESC [ A/B/C/D). Ctrl+C returns Key::CtrlC
 // instead of killing the process (ISIG is disabled in raw mode) so normal
 // RAII cleanup (restoring the terminal) still runs.
-KeyPress readKey();
+KeyPress readKey(int timeoutMs = -1);
 
 // Reads a full line of manually-echoed text, terminated by Enter.
 // Backspace edits in place. Ctrl+C or Escape cancels (returns

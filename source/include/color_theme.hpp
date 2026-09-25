@@ -95,6 +95,10 @@ struct Theme {
     RGB blackPiecePreference{20, 20, 20};
     PieceShape pieceShape = PieceShape::Normal;
 
+    // Whether rank numbers (1-8) and file letters (a-h) are drawn around
+    // the board. Purely cosmetic — toggled from the Theme screen.
+    bool showCoordinates = true;
+
     RGB lastMoveLight() const { return ensureContrast(deriveHighlight(lightSquare), lightSquare); }
     RGB lastMoveDark()  const { return ensureContrast(deriveHighlight(darkSquare), darkSquare); }
 

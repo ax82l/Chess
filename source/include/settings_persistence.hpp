@@ -1,10 +1,15 @@
 // settings_persistence.hpp
 // Chess by ax82l
 //
-// Saves/loads Settings (theme + future preferences) to a plain key=value
-// text file — no JSON dependency needed for something this small. Save is
-// an explicit action (Settings screen); load happens automatically once at
-// startup, silently doing nothing if no file exists yet (first run).
+// Saves/loads both Settings (theme + preferences) and GameRules to a single
+// plain key=value text file — no JSON dependency needed for something this
+// small. The two halves of the file are read/written independently (each
+// save re-reads the file first and only overwrites its own keys) so saving
+// one never wipes out the other's last-saved values.
+//
+// Settings: autosaved on every change, loaded automatically once at startup.
+// GameRules: saved and loaded ONLY when the user explicitly asks to (Game
+// Rules screen), never automatically — by design, per v0.3.0.
 #pragma once
 #include "app_state.hpp"
 
@@ -21,5 +26,14 @@ bool saveSettings(const Settings& settings);
 // are actually present in the file). Returns false if the file doesn't
 // exist or couldn't be parsed — callers should just keep defaults then.
 bool loadSettings(Settings& settings);
+
+// Writes `rules` to disk (merged into the same file as Settings). Returns
+// false on any I/O failure. Only ever called from an explicit user action.
+bool saveGameRules(const GameRules& rules);
+
+// Reads game rules from disk into `rules` (only overwriting fields actually
+// present in the file). Returns false if the file doesn't exist, couldn't be
+// parsed, or has no saved game-rules section yet.
+bool loadGameRules(GameRules& rules);
 
 } // namespace chess

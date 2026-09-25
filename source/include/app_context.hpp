@@ -7,9 +7,11 @@
 #include <string>
 #include <vector>
 #include <optional>
+#include <chrono>
 #include "board.hpp"
 #include "move.hpp"
 #include "app_state.hpp"
+#include "mate_finder.hpp"
 
 namespace chess {
 
@@ -17,6 +19,10 @@ struct HistoryEntry {
     Move move;
     std::string san;
     Color movedBy;
+    // Snapshot needed to unmake this exact move (castling rights, en
+    // passant square, halfmove clock) — what makes Undo an O(1) operation
+    // instead of replaying the whole game from the start.
+    UndoInfo undo;
 };
 
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
@@ -40,6 +46,29 @@ struct CursorList {
     }
 };
 
+// Drives the Theme screen's live "random mate-in-1" demo board: every
+// cycle, a fresh legal mate-in-1 is generated and played out completely on
+// its own (the player never interacts with it) so the person configuring
+// colors/highlights can see exactly what a check + last-move highlight
+// looks like. Two phases per cycle: show the position just BEFORE the
+// mating move for a beat, then show it delivered (with highlights) for the
+// rest of the cycle.
+struct ThemePreviewState {
+    bool initialized = false;
+    bool showingAfter = false;
+    std::chrono::steady_clock::time_point phaseStart;
+    Board beforeBoard;
+    Board afterBoard;
+    Square moveFrom = NO_SQUARE;
+    Square moveTo = NO_SQUARE;
+    Square checkedKingSquare = NO_SQUARE;
+
+    static constexpr int kRevealAfterMs = 700;   // "before" position holds this long
+    static constexpr int kCycleMs = 3000;         // then the whole cycle restarts
+
+    void reset() { initialized = false; }
+};
+
 struct MenuNavState {
     MainMenuItem rootSelection = MainMenuItem::NewGame;
     MenuSubScreen subScreen = MenuSubScreen::None;
@@ -51,6 +80,7 @@ struct MenuNavState {
     // Theme screen
     CursorList themeList;
     bool themeEditingField = false; // true while typing a hex value for the focused field
+    ThemePreviewState themePreview;
 
     // Settings screen (placeholder items for now)
     CursorList settingsList;
@@ -73,11 +103,15 @@ struct ConfirmDialog {
     bool active() const { return purpose != ConfirmPurpose::None; }
 };
 
-// In-game Resign/Draw/New game action list, focused by moving the board
-// cursor off the right edge.
+// In-game action list (Undo/Redo/Resign/Draw/New game/Exit), focused by
+// moving the board cursor off the right edge. Which items appear (and
+// therefore what each index means) is dynamic — see gameActionLabels()
+// near the end of this file, which is the single source of truth both the
+// renderer and the input handler build their index off of, so they can
+// never disagree.
 struct GameActionMenu {
     bool focused = false;
-    CursorList list; // 0=Resign, 1=Draw, 2=New game
+    CursorList list;
 };
 
 // Editor's piece palette (place/trash/clear/import), focused by moving the
@@ -110,6 +144,10 @@ struct AppContext {
 
     Board board;
     std::vector<HistoryEntry> history;
+    // Moves popped off `history` by Undo, in order, so Redo can re-apply
+    // them. Cleared the moment a *new* move is played after an Undo (not
+    // itself a redo) — see commitMove() in main.cpp.
+    std::vector<HistoryEntry> redoStack;
     GameResult result = GameResult::ONGOING;
     std::string resultReason;
     bool whiteAtBottom = true;
@@ -136,6 +174,10 @@ struct AppContext {
 
     Board analysisBoard;
     std::vector<HistoryEntry> analysisHistory;
+    // Analysis has just one cursor-reachable action for now (Exit), focused
+    // the same way as the Game/Editor side panels (move the board cursor
+    // off the right edge).
+    bool analysisMenuFocused = false;
 
     // Always a single line — longer text only ever appears in Help/About
     // or inside the chat log.
@@ -143,5 +185,23 @@ struct AppContext {
 
     bool quitRequested = false;
 };
+
+// Builds the current in-game action list in order. Undo appears whenever
+// there's a move to take back; Redo appears only right after an Undo (and
+// disappears again the moment a fresh move is played — see commitMove() in
+// main.cpp, which clears redoStack). Resign/Draw only make sense mid-game;
+// once the game is over they're replaced by Exit.
+inline std::vector<std::string> gameActionLabels(const AppContext& ctx) {
+    std::vector<std::string> labels;
+    if (!ctx.history.empty()) labels.push_back("Undo");
+    if (!ctx.redoStack.empty()) labels.push_back("Redo");
+    if (ctx.result == GameResult::ONGOING) {
+        labels.push_back("Resign");
+        labels.push_back("Draw");
+    }
+    labels.push_back("New game");
+    if (ctx.result != GameResult::ONGOING) labels.push_back("Exit");
+    return labels;
+}
 
 } // namespace chess

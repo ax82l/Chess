@@ -78,7 +78,9 @@ namespace {
     }
 }
 
-KeyPress readKey() {
+KeyPress readKey(int timeoutMs) {
+    if (timeoutMs >= 0 && !byteReady(timeoutMs)) return {Key::Timeout};
+
     unsigned char c;
     if (!readByte(c)) return {Key::None};
 

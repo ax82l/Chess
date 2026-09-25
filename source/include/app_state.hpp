@@ -14,7 +14,8 @@ enum class AppState {
     MainMenu,
     InGame,
     InEditor,
-    InAnalysis
+    InAnalysis,
+    InPuzzle
 };
 
 inline std::string appStateName(AppState s) {
@@ -23,6 +24,7 @@ inline std::string appStateName(AppState s) {
         case AppState::InGame:     return "In Game";
         case AppState::InEditor:   return "Editor";
         case AppState::InAnalysis: return "Analysis";
+        case AppState::InPuzzle:   return "Puzzles";
     }
     return "Unknown";
 }
@@ -40,6 +42,10 @@ struct GameRules {
     // move, even with nothing picked up yet. This is the old (pre-0.2.2)
     // behavior of "showlegalmoves", split out under its own name.
     bool showAllLegalMoves = false;
+    // fiftyMoveRule: when on, the game is automatically declared a draw
+    // once the halfmove clock (moves since the last capture or pawn push)
+    // reaches 100 (50 full moves for each side), per the standard chess rule.
+    bool fiftyMoveRule = true;
 };
 
 // Everything /theme and future /settings controls live here.

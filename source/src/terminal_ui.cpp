@@ -62,7 +62,7 @@ namespace {
             case MainMenuItem::NewGame:  return "New Game";
             case MainMenuItem::Analysis: return "Analysis";
             case MainMenuItem::Theme:    return "Theme";
-            case MainMenuItem::Settings: return "Settings";
+            case MainMenuItem::Settings: return "Engine Settings";
             case MainMenuItem::Help:     return "Help";
             case MainMenuItem::About:    return "About";
             case MainMenuItem::Exit:     return "Exit";
@@ -80,7 +80,7 @@ namespace {
     }
 
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
-        std::vector<std::string> items = {"Game rules", "Edit board"};
+        std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
         if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
         if (mode == GameMode::PvE) items.push_back("Choose engine");
         if (mode == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
@@ -91,9 +91,11 @@ namespace {
     void drawBoardGrid(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out,
                         const std::vector<std::string>& sideLines) {
         const Theme& theme = ctx.settings.theme;
+        bool showCoords = theme.showCoordinates;
         for (int i = 0; i < 8; i++) {
             int rank = ctx.whiteAtBottom ? (7 - i) : i;
-            out << " " << (rank + 1) << " ";
+            if (showCoords) out << " " << (rank + 1) << " ";
+            else out << "   ";
             for (int j = 0; j < 8; j++) {
                 int file = ctx.whiteAtBottom ? j : (7 - j);
                 Square sq = makeSquare(file, rank);
@@ -124,10 +126,12 @@ namespace {
             if (static_cast<size_t>(i) < sideLines.size()) out << sideLines[i];
             out << "\n";
         }
-        out << "   ";
-        for (int j = 0; j < 8; j++) {
-            char file = ctx.whiteAtBottom ? ('a' + j) : ('h' - j);
-            out << " " << file << " ";
+        if (showCoords) {
+            out << "   ";
+            for (int j = 0; j < 8; j++) {
+                char file = ctx.whiteAtBottom ? ('a' + j) : ('h' - j);
+                out << " " << file << " ";
+            }
         }
         out << "\n\n";
     }
@@ -175,15 +179,28 @@ namespace {
             "Piece (black):  " + rgbToHex(t.blackPiecePreference),
             "Piece shape:    " + std::string(t.pieceShape == PieceShape::Normal ? "normal"
                                              : t.pieceShape == PieceShape::Letter ? "letter" : "blindfold"),
+            "Show coordinates: " + colorizeState(t.showCoordinates),
             "Exit"
         };
 
-        out << " Theme  (preview)\n\n";
+        out << " Theme  (preview: random mate-in-1, auto-playing)\n\n";
 
-        Board preview; preview.setStartPosition();
-        BoardHighlights noHighlights;
+        const ThemePreviewState& preview = ctx.menu.themePreview;
+        BoardHighlights previewHl;
+        Board fallback; fallback.setStartPosition();
+        const Board* previewBoard = &fallback;
+        if (preview.initialized) {
+            if (preview.showingAfter) {
+                previewBoard = &preview.afterBoard;
+                previewHl.lastMoveFrom = preview.moveFrom;
+                previewHl.lastMoveTo = preview.moveTo;
+                previewHl.checkSquare = preview.checkedKingSquare;
+            } else {
+                previewBoard = &preview.beforeBoard;
+            }
+        }
         std::vector<std::string> blank;
-        drawBoardGrid(ctx, preview, noHighlights, out, blank);
+        drawBoardGrid(ctx, *previewBoard, previewHl, out, blank);
 
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.themeList.index);
@@ -197,8 +214,11 @@ namespace {
     }
 
     void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
-        std::vector<std::string> labels = {"Save Settings", "Exit"};
-        out << " Settings\n\n";
+        std::vector<std::string> labels = {"Exit"};
+        out << " Engine Settings\n\n";
+        out << " (placeholder — engine options will live here once engine\n";
+        out << "  import exists. Theme/appearance settings now autosave and\n";
+        out << "  live under the Theme screen.)\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.settingsList.index);
             out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
@@ -210,6 +230,9 @@ namespace {
         std::vector<std::string> labels = {
             "Show legal moves: " + colorizeState(ctx.rules.showLegalMoves),
             "Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves),
+            "Fifty-move rule: " + colorizeState(ctx.rules.fiftyMoveRule),
+            "Save rules",
+            "Load rules",
             "Exit"
         };
         out << " Game Rules\n\n";
@@ -217,7 +240,8 @@ namespace {
             bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
             out << (selected ? "  > " : "    ") << labels[i] << "\n";
         }
-        out << "\n Arrows to move, Enter to toggle, Escape to go back.\n";
+        out << "\n Game rules are saved/loaded manually — unlike Theme/Settings, they never autosave.\n";
+        out << " Arrows to move, Enter to toggle/select, Escape to go back.\n";
     }
 
     void renderTextPage(const AppContext& ctx, const std::vector<std::string>& lines, std::ostringstream& out) {
@@ -246,9 +270,7 @@ namespace {
         out << " Chess by ax82l  |  In Game\n\n";
 
         std::vector<std::string> panel;
-        std::vector<std::string> actionLabels = (ctx.result == GameResult::ONGOING)
-            ? std::vector<std::string>{"Resign", "Draw", "New game"}
-            : std::vector<std::string>{"New game", "Exit"};
+        std::vector<std::string> actionLabels = gameActionLabels(ctx);
         for (size_t i = 0; i < actionLabels.size(); i++) {
             bool selected = ctx.gameMenu.focused && ctx.gameMenu.list.index == static_cast<int>(i);
             panel.push_back((selected ? "> " : "  ") + actionLabels[i]);
@@ -302,7 +324,7 @@ namespace {
         };
         rowLine(0, {"K","Q","R","B","N","P"});
         rowLine(1, {"k","q","r","b","n","p"});
-        rowLine(2, {"Trash","ClearAll","ImportFEN","Save&Play","Castling","Exit"});
+        rowLine(2, {"Trash","ClearAll","ImportFEN","Save","Castling","Exit"});
 
         if (ctx.editorPalette.trashArmed) out << " Armed: Trash (Enter on a square removes its piece)\n";
         else if (ctx.editorPalette.armedPiece.has_value()) {
@@ -317,8 +339,13 @@ namespace {
     void renderAnalysisScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  Analysis\n\n";
         std::vector<std::string> panel;
+        panel.push_back((ctx.analysisMenuFocused ? "> " : "  ") + std::string("Exit"));
         if (ctx.analysisEngineSelected) {
-            panel = {"Analysis engine: none", "Depth: -", "Eval: --", "[--------------------]"};
+            panel.push_back("");
+            panel.push_back("Analysis engine: none");
+            panel.push_back("Depth: -");
+            panel.push_back("Eval: --");
+            panel.push_back("[--------------------]");
         }
         drawBoardGrid(ctx, board, hl, out, panel);
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";

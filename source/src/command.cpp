@@ -3,6 +3,7 @@
 #include "command.hpp"
 #include "color_theme.hpp"
 #include "notation.hpp"
+#include "settings_persistence.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -80,15 +81,15 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "new", {"n"},
         "/n",
-        "Menu/Game: start (or restart) a standard game. Editor: save the edited position and start from it.",
+        "Start (or restart) a game from the current editor position (standard position unless it's been edited and saved).",
         false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            if (ctx.state == AppState::InEditor) {
-                ctx.board = ctx.editorBoard;
-            } else {
-                ctx.board.setStartPosition();
-            }
+            // ctx.editorBoard is always the "template" for the next game: it
+            // defaults to the standard start position and only changes when
+            // the user edits and saves a position in the Editor.
+            ctx.board = ctx.editorBoard;
             ctx.history.clear();
+            ctx.redoStack.clear();
             ctx.result = GameResult::ONGOING;
             ctx.resultReason.clear();
             ctx.selectedSquare.reset();
@@ -274,6 +275,7 @@ CommandRouter::CommandRouter() {
                 }
                 ctx.settings.theme.lightSquare = ui::hexToRgb(args[1]);
                 ctx.settings.theme.darkSquare = ui::hexToRgb(args[2]);
+                saveSettings(ctx.settings);
                 return {true, "Square colors updated."};
             }
 
@@ -284,6 +286,7 @@ CommandRouter::CommandRouter() {
                 else if (shape == "letter") ctx.settings.theme.pieceShape = ui::PieceShape::Letter;
                 else if (shape == "blindfold") ctx.settings.theme.pieceShape = ui::PieceShape::Blindfold;
                 else return {false, "Shape must be one of: normal, letter, blindfold."};
+                saveSettings(ctx.settings);
                 return {true, "Piece shape set to " + shape + "."};
             }
 
@@ -298,6 +301,7 @@ CommandRouter::CommandRouter() {
 
             ctx.settings.theme.whitePiecePreference = whiteIn;
             ctx.settings.theme.blackPiecePreference = blackIn;
+            saveSettings(ctx.settings);
 
             std::string msg = "Piece colors updated.";
             if (whiteAdjusted || blackAdjusted) {

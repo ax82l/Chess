@@ -16,6 +16,8 @@ std::string settingsFilePath() {
 }
 
 namespace {
+    using KV = std::map<std::string, std::string>;
+
     std::string shapeToString(ui::PieceShape s) {
         switch (s) {
             case ui::PieceShape::Normal: return "normal";
@@ -29,38 +31,59 @@ namespace {
         if (s == "blindfold") return ui::PieceShape::Blindfold;
         return ui::PieceShape::Normal;
     }
+    std::string boolToString(bool v) { return v ? "true" : "false"; }
+    bool boolFromString(const std::string& s, bool fallback) {
+        if (s == "true" || s == "1") return true;
+        if (s == "false" || s == "0") return false;
+        return fallback;
+    }
+
+    // Reads the whole file into a flat key=value map. Missing file (or
+    // unreadable) just yields an empty map — callers treat that as "nothing
+    // saved yet", not an error.
+    KV readAll() {
+        KV values;
+        std::string path = settingsFilePath();
+        if (path.empty()) return values;
+        std::ifstream in(path);
+        if (!in.is_open()) return values;
+        std::string line;
+        while (std::getline(in, line)) {
+            auto eq = line.find('=');
+            if (eq == std::string::npos) continue;
+            values[line.substr(0, eq)] = line.substr(eq + 1);
+        }
+        return values;
+    }
+
+    // Overwrites the file with the full map. Whoever calls this must have
+    // first read the existing file and merged their own keys in, so the
+    // other section (Settings vs GameRules) is preserved untouched.
+    bool writeAll(const KV& values) {
+        std::string path = settingsFilePath();
+        if (path.empty()) return false;
+        std::ofstream out(path, std::ios::trunc);
+        if (!out.is_open()) return false;
+        for (const auto& [k, v] : values) out << k << "=" << v << "\n";
+        return out.good();
+    }
 }
 
 bool saveSettings(const Settings& settings) {
-    std::string path = settingsFilePath();
-    if (path.empty()) return false;
-
-    std::ofstream out(path, std::ios::trunc);
-    if (!out.is_open()) return false;
-
+    KV values = readAll(); // preserve any already-saved game-rules keys
     const ui::Theme& t = settings.theme;
-    out << "light_square=" << ui::rgbToHex(t.lightSquare) << "\n";
-    out << "dark_square=" << ui::rgbToHex(t.darkSquare) << "\n";
-    out << "white_piece=" << ui::rgbToHex(t.whitePiecePreference) << "\n";
-    out << "black_piece=" << ui::rgbToHex(t.blackPiecePreference) << "\n";
-    out << "piece_shape=" << shapeToString(t.pieceShape) << "\n";
-    return out.good();
+    values["light_square"] = ui::rgbToHex(t.lightSquare);
+    values["dark_square"] = ui::rgbToHex(t.darkSquare);
+    values["white_piece"] = ui::rgbToHex(t.whitePiecePreference);
+    values["black_piece"] = ui::rgbToHex(t.blackPiecePreference);
+    values["piece_shape"] = shapeToString(t.pieceShape);
+    values["show_coordinates"] = boolToString(t.showCoordinates);
+    values["use_unicode_pieces"] = boolToString(settings.useUnicodePieces);
+    return writeAll(values);
 }
 
 bool loadSettings(Settings& settings) {
-    std::string path = settingsFilePath();
-    if (path.empty()) return false;
-
-    std::ifstream in(path);
-    if (!in.is_open()) return false;
-
-    std::map<std::string, std::string> values;
-    std::string line;
-    while (std::getline(in, line)) {
-        auto eq = line.find('=');
-        if (eq == std::string::npos) continue;
-        values[line.substr(0, eq)] = line.substr(eq + 1);
-    }
+    KV values = readAll();
     if (values.empty()) return false;
 
     ui::Theme& t = settings.theme;
@@ -69,7 +92,26 @@ bool loadSettings(Settings& settings) {
     if (auto it = values.find("white_piece"); it != values.end() && ui::isValidHex(it->second)) t.whitePiecePreference = ui::hexToRgb(it->second);
     if (auto it = values.find("black_piece"); it != values.end() && ui::isValidHex(it->second)) t.blackPiecePreference = ui::hexToRgb(it->second);
     if (auto it = values.find("piece_shape"); it != values.end()) t.pieceShape = shapeFromString(it->second);
+    if (auto it = values.find("show_coordinates"); it != values.end()) t.showCoordinates = boolFromString(it->second, t.showCoordinates);
+    if (auto it = values.find("use_unicode_pieces"); it != values.end()) settings.useUnicodePieces = boolFromString(it->second, settings.useUnicodePieces);
     return true;
+}
+
+bool saveGameRules(const GameRules& rules) {
+    KV values = readAll(); // preserve any already-saved settings keys
+    values["gm_show_legal_moves"] = boolToString(rules.showLegalMoves);
+    values["gm_show_all_legal_moves"] = boolToString(rules.showAllLegalMoves);
+    values["gm_fifty_move_rule"] = boolToString(rules.fiftyMoveRule);
+    return writeAll(values);
+}
+
+bool loadGameRules(GameRules& rules) {
+    KV values = readAll();
+    bool found = false;
+    if (auto it = values.find("gm_show_legal_moves"); it != values.end()) { rules.showLegalMoves = boolFromString(it->second, rules.showLegalMoves); found = true; }
+    if (auto it = values.find("gm_show_all_legal_moves"); it != values.end()) { rules.showAllLegalMoves = boolFromString(it->second, rules.showAllLegalMoves); found = true; }
+    if (auto it = values.find("gm_fifty_move_rule"); it != values.end()) { rules.fiftyMoveRule = boolFromString(it->second, rules.fiftyMoveRule); found = true; }
+    return found;
 }
 
 } // namespace chess

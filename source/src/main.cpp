@@ -14,6 +14,7 @@
 #include "command.hpp"
 #include "content_text.hpp"
 #include "notation.hpp"
+#include "puzzle_gen.hpp"
 #include "settings_persistence.hpp"
 #include "terminal_input.hpp"
 #include "terminal_ui.hpp"
@@ -29,13 +30,16 @@ struct ScreenGuard {
     ~ScreenGuard() { ui::shutdownScreen(); }
 };
 
-void commitMove(Board& board, std::vector<HistoryEntry>& history, const Move& move,
-                 const std::vector<Move>& legalMoves) {
-    std::string san = moveToSAN(board, move, legalMoves);
-    Color mover = board.sideToMove();
+// Applies a move to ctx.board, records it (with undo info) in ctx.history,
+// and clears the redo stack — playing any new move (as opposed to a Redo)
+// always forgets whatever future was undone.
+void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves) {
+    std::string san = moveToSAN(ctx.board, move, legalMoves);
+    Color mover = ctx.board.sideToMove();
     UndoInfo undo;
-    board.makeMove(move, undo);
-    history.push_back(HistoryEntry{move, san, mover});
+    ctx.board.makeMove(move, undo);
+    ctx.history.push_back(HistoryEntry{move, san, mover, undo});
+    ctx.redoStack.clear();
 }
 
 Square moveCursor(Square cur, Key dir, bool whiteAtBottom) {
@@ -79,7 +83,7 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
     if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING && !typed.empty()) {
         auto matched = parseUserMove(typed, legalMoves, ctx.board);
         if (matched) {
-            commitMove(ctx.board, ctx.history, *matched, legalMoves);
+            commitMove(ctx, *matched, legalMoves);
             ctx.selectedSquare.reset();
             return "";
         }
@@ -117,6 +121,7 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
             ctx.menu.subScreen = MenuSubScreen::Theme;
             ctx.menu.themeList.index = 0;
             ctx.menu.themeEditingField = false;
+            ctx.menu.themePreview.reset(); // fresh mate-in-1 demo each time Theme opens
             break;
         case MainMenuItem::Settings:
             ctx.menu.subScreen = MenuSubScreen::Settings;
@@ -165,7 +170,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         return;
     }
 
-    std::vector<std::string> items = {"Game rules", "Edit board"};
+    std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
     if (ctx.menu.modeSelection == GameMode::PvP) items.push_back("Flip board");
     if (ctx.menu.modeSelection == GameMode::PvE) items.push_back("Choose engine");
     if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
@@ -180,16 +185,27 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
     if (kp.key != Key::Enter) return;
 
     const std::string& item = items[ctx.menu.modeBarIndex];
-    if (item == "Game rules") {
+    if (item == "Play") {
+        if (ctx.menu.modeSelection == GameMode::PvP) {
+            router.tryHandle("/n", ctx, outcome);
+            ctx.currentGameMode = GameMode::PvP;
+            ctx.statusMessage = outcome.message;
+            ctx.menu.subScreen = MenuSubScreen::None;
+        } else {
+            ctx.statusMessage = "Engine import isn't implemented yet. Try PvP for now.";
+        }
+    } else if (item == "Game rules") {
         ctx.menu.subScreen = MenuSubScreen::GameRules;
         ctx.menu.gameRulesList.index = 0;
     } else if (item == "Edit board") {
-        ctx.editorBoard.setStartPosition();
+        // NOTE: no reset to the standard position here — ctx.editorBoard is
+        // the persistent "next game" template (see the /n command), so
+        // reopening the editor keeps whatever was last edited and saved.
         ctx.whiteAtBottom = true;
         ctx.editorPalette = EditorPalette{};
         ctx.state = AppState::InEditor;
         ctx.menu.subScreen = MenuSubScreen::None;
-        ctx.statusMessage = "Editor opened with the standard starting position.";
+        ctx.statusMessage = "Editor opened.";
     } else if (item == "Flip board") {
         ctx.autoFlipForMover = !ctx.autoFlipForMover;
         ctx.statusMessage = std::string("Flip board: ") + (ctx.autoFlipForMover ? "on" : "off");
@@ -201,10 +217,77 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
 }
 
 // --- Theme screen ---
+// Advances the Theme screen's live mate-in-1 demo: generates a fresh one
+// the first time it's called after Theme opens, then flips from "before"
+// to "after" (with highlights) partway through each ~3s cycle, then loops.
+void tickThemePreview(ThemePreviewState& state) {
+    auto now = std::chrono::steady_clock::now();
+
+    // If the cycle just ended, drop back to "uninitialized" first, so the
+    // regeneration below runs in this SAME call — otherwise there'd be one
+    // visible frame of the fallback standard-position board every cycle.
+    if (state.initialized && state.showingAfter) {
+        long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - state.phaseStart).count();
+        if (elapsedMs >= ThemePreviewState::kCycleMs) state.initialized = false;
+    }
+
+    if (!state.initialized) {
+        // Try for a richer, mid-game-looking position first (self-play +
+        // verified mate-search) — but keep its budget tight and always
+        // fall back to the fast bare-king skeleton generator if it
+        // doesn't find one in time, so the preview never stalls.
+        PuzzleGenParams params;
+        params.maxOurMoves = 2;
+        params.timePerAttempt = std::chrono::milliseconds(20);
+        params.maxCandidatePositions = 30;
+        params.minPlies = 8;
+        params.maxPlies = 45;
+
+        if (auto puzzle = generatePuzzle(params)) {
+            // Fast-forward to the position right before the final mating
+            // move, so what's shown is always the actual checkmate (with a
+            // guaranteed check to highlight) even if the found line has
+            // more than one move in it.
+            Board before = puzzle->position;
+            for (size_t i = 0; i + 1 < puzzle->line.size(); i++) {
+                UndoInfo u;
+                before.makeMove(puzzle->line[i], u);
+            }
+            Move finalMove = puzzle->line.back();
+            Board after = before;
+            UndoInfo u2;
+            after.makeMove(finalMove, u2);
+
+            state.beforeBoard = before;
+            state.afterBoard = after;
+            state.moveFrom = finalMove.from;
+            state.moveTo = finalMove.to;
+            state.checkedKingSquare = after.kingSquare(after.sideToMove());
+        } else {
+            auto mate = generateRandomMateIn1();
+            if (!mate) return; // vanishingly unlikely; just try again next tick
+            state.beforeBoard = mate->before;
+            state.afterBoard = mate->after;
+            state.moveFrom = mate->mateMove.from;
+            state.moveTo = mate->mateMove.to;
+            state.checkedKingSquare = mate->after.kingSquare(mate->after.sideToMove());
+        }
+        state.phaseStart = now;
+        state.showingAfter = false;
+        state.initialized = true;
+        return;
+    }
+
+    long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - state.phaseStart).count();
+    if (!state.showingAfter && elapsedMs >= ThemePreviewState::kRevealAfterMs) {
+        state.showingAfter = true;
+    }
+}
+
 void handleThemeKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
-    if (kp.key == Key::Up)   { ctx.menu.themeList.move(-1, 6); return; }
-    if (kp.key == Key::Down) { ctx.menu.themeList.move(1, 6); return; }
+    if (kp.key == Key::Up)   { ctx.menu.themeList.move(-1, 7); return; }
+    if (kp.key == Key::Down) { ctx.menu.themeList.move(1, 7); return; }
     if (kp.key != Key::Enter) return;
 
     ui::Theme& theme = ctx.settings.theme;
@@ -213,9 +296,14 @@ void handleThemeKey(AppContext& ctx, const KeyPress& kp) {
             theme.pieceShape = (theme.pieceShape == ui::PieceShape::Normal) ? ui::PieceShape::Letter
                               : (theme.pieceShape == ui::PieceShape::Letter) ? ui::PieceShape::Blindfold
                               : ui::PieceShape::Normal;
+            saveSettings(ctx.settings);
             return;
         }
-        case 5: ctx.menu.subScreen = MenuSubScreen::None; return; // Exit
+        case 5: // show coordinates toggle
+            theme.showCoordinates = !theme.showCoordinates;
+            saveSettings(ctx.settings);
+            return;
+        case 6: ctx.menu.subScreen = MenuSubScreen::None; return; // Exit
         default: break; // 0-3 handled by the caller (needs blocking text input)
     }
 }
@@ -260,30 +348,38 @@ void handleThemeFieldEdit(AppContext& ctx) {
             break;
         }
     }
+    saveSettings(ctx.settings); // Settings/Theme autosave on every change — no manual "Save" step
 }
 
-// --- Settings screen ---
+// --- Engine Settings screen (placeholder — see app_state.hpp/Settings) ---
 void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
-    if (kp.key == Key::Up)   { ctx.menu.settingsList.move(-1, 2); return; }
-    if (kp.key == Key::Down) { ctx.menu.settingsList.move(1, 2); return; }
+    if (kp.key == Key::Up)   { ctx.menu.settingsList.move(-1, 1); return; }
+    if (kp.key == Key::Down) { ctx.menu.settingsList.move(1, 1); return; }
     if (kp.key != Key::Enter) return;
-    if (ctx.menu.settingsList.index == 0) {
-        ctx.statusMessage = saveSettings(ctx.settings) ? "Settings saved." : "Couldn't save settings (no writable HOME?).";
-    } else {
-        ctx.menu.subScreen = MenuSubScreen::None;
-    }
+    ctx.menu.subScreen = MenuSubScreen::None; // only "Exit" lives here for now
 }
 
 // --- Game Rules screen ---
+// Game rules are saved/loaded manually and ALWAYS manually — never
+// autosaved, and never auto-imported at startup (unlike Theme/Settings).
 void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::ModeSelect; return; }
-    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 3); return; }
-    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, 3); return; }
+    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 6); return; }
+    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, 6); return; }
     if (kp.key != Key::Enter) return;
-    if (ctx.menu.gameRulesList.index == 0) ctx.rules.showLegalMoves = !ctx.rules.showLegalMoves;
-    else if (ctx.menu.gameRulesList.index == 1) ctx.rules.showAllLegalMoves = !ctx.rules.showAllLegalMoves;
-    else ctx.menu.subScreen = MenuSubScreen::ModeSelect;
+    switch (ctx.menu.gameRulesList.index) {
+        case 0: ctx.rules.showLegalMoves = !ctx.rules.showLegalMoves; break;
+        case 1: ctx.rules.showAllLegalMoves = !ctx.rules.showAllLegalMoves; break;
+        case 2: ctx.rules.fiftyMoveRule = !ctx.rules.fiftyMoveRule; break;
+        case 3:
+            ctx.statusMessage = saveGameRules(ctx.rules) ? "Game rules saved." : "Couldn't save game rules (no writable HOME?).";
+            break;
+        case 4:
+            ctx.statusMessage = loadGameRules(ctx.rules) ? "Game rules loaded." : "No saved game rules found.";
+            break;
+        case 5: ctx.menu.subScreen = MenuSubScreen::ModeSelect; break;
+    }
 }
 
 // --- Help / About: shared scrollable-text handler ---
@@ -332,39 +428,71 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
 }
 
 // --- In-game: piece cursor and the Resign/Draw/New game panel ---
+// Takes back the last move: restores the board via its stored UndoInfo and
+// moves the entry from history onto the redo stack. Also un-ends a just-
+// finished game (checkmate/stalemate/etc.) back to ONGOING, since taking
+// back the final move necessarily returns to a position with a legal reply
+// — the next frame's legality check confirms and corrects this either way.
+void undoLastMove(AppContext& ctx) {
+    if (ctx.history.empty()) return;
+    HistoryEntry entry = ctx.history.back();
+    ctx.history.pop_back();
+    ctx.board.unmakeMove(entry.undo);
+    ctx.redoStack.push_back(entry);
+    ctx.result = GameResult::ONGOING;
+    ctx.resultReason.clear();
+    ctx.selectedSquare.reset();
+}
+
+// Re-applies the most recently undone move. Deliberately does NOT go
+// through commitMove() (which would clear the redo stack we're popping
+// from) — this is the one case where playing a move must NOT forget the
+// rest of the redo stack above it.
+void redoLastMove(AppContext& ctx) {
+    if (ctx.redoStack.empty()) return;
+    HistoryEntry entry = ctx.redoStack.back();
+    ctx.redoStack.pop_back();
+    UndoInfo freshUndo;
+    ctx.board.makeMove(entry.move, freshUndo);
+    ctx.history.push_back(HistoryEntry{entry.move, entry.san, entry.movedBy, freshUndo});
+    ctx.selectedSquare.reset();
+}
+
 void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, const std::vector<Move>& legalMoves) {
     bool gameOver = (ctx.result != GameResult::ONGOING);
     if (gameOver) ctx.gameMenu.focused = true; // nothing left to do on the board itself
 
     if (ctx.gameMenu.focused) {
-        int itemCount = gameOver ? 2 : 3;
+        std::vector<std::string> labels = gameActionLabels(ctx);
+        int itemCount = static_cast<int>(labels.size());
         if (kp.key == Key::Up)   { ctx.gameMenu.list.move(-1, itemCount); return; }
         if (kp.key == Key::Down) { ctx.gameMenu.list.move(1, itemCount); return; }
         if ((kp.key == Key::Left || kp.key == Key::Escape) && !gameOver) { ctx.gameMenu.focused = false; return; }
         if (kp.key != Key::Enter) return;
 
+        const std::string& item = labels[ctx.gameMenu.list.index];
         CommandOutcome outcome;
-        if (gameOver) {
-            if (ctx.gameMenu.list.index == 0) { // New game
-                router.tryHandle("/n", ctx, outcome);
-                ctx.statusMessage = outcome.message;
-                ctx.gameMenu.focused = false;
-            } else { // Exit
-                router.tryHandle("/exit", ctx, outcome);
-                ctx.statusMessage = outcome.message;
-            }
-            return;
-        }
-        if (ctx.gameMenu.list.index == 0) { // Resign
+        if (item == "Undo") {
+            undoLastMove(ctx);
+            ctx.statusMessage = "Move undone.";
+            ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
+        } else if (item == "Redo") {
+            redoLastMove(ctx);
+            ctx.statusMessage = "Move redone.";
+            ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
+        } else if (item == "Resign") {
             router.tryHandle("/r", ctx, outcome);
             ctx.statusMessage = outcome.message;
-        } else if (ctx.gameMenu.list.index == 1) { // Draw
+        } else if (item == "Draw") {
             router.tryHandle("/d", ctx, outcome);
             ctx.statusMessage = outcome.message;
-        } else { // New game
+        } else if (item == "New game") {
             router.tryHandle("/n", ctx, outcome);
             ctx.statusMessage = outcome.message;
             ctx.gameMenu.focused = false;
+        } else if (item == "Exit") {
+            router.tryHandle("/exit", ctx, outcome);
+            ctx.statusMessage = outcome.message;
         }
         return;
     }
@@ -393,7 +521,7 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
         }
     }
     if (chosen) {
-        commitMove(ctx.board, ctx.history, *chosen, legalMoves);
+        commitMove(ctx, *chosen, legalMoves);
         ctx.selectedSquare.reset();
         return;
     }
@@ -542,10 +670,13 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             }
             break;
         }
-        case 3: // Save & Play
-            router.tryHandle("/n", ctx, outcome);
-            ctx.statusMessage = outcome.message;
+        case 3: // Save — persists the position (already live in ctx.editorBoard)
+                // and returns to the New Game menu without starting a game,
+                // so Game Rules or other settings can still be changed first.
+            ctx.state = AppState::MainMenu;
+            ctx.menu.subScreen = MenuSubScreen::ModeSelect;
             ctx.editorPalette = EditorPalette{};
+            ctx.statusMessage = "Position saved. Press Play when ready.";
             break;
         case 4: // Castling rights
             ctx.editorCastling.active = true;
@@ -556,6 +687,24 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             ctx.statusMessage = outcome.message;
             ctx.editorPalette = EditorPalette{};
             break;
+    }
+}
+
+// --- Analysis: board cursor + the single-item Exit panel ---
+void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
+    if (ctx.analysisMenuFocused) {
+        if (kp.key == Key::Left || kp.key == Key::Escape) { ctx.analysisMenuFocused = false; return; }
+        if (kp.key != Key::Enter) return;
+        CommandOutcome outcome;
+        router.tryHandle("/exit", ctx, outcome);
+        ctx.statusMessage = outcome.message;
+        ctx.analysisMenuFocused = false;
+        return;
+    }
+    if (kp.key == Key::Right && fileOf(ctx.cursorSquare) == 7) { ctx.analysisMenuFocused = true; return; }
+    if (kp.key == Key::Up || kp.key == Key::Down || kp.key == Key::Left || kp.key == Key::Right) {
+        ctx.cursorSquare = moveCursor(ctx.cursorSquare, kp.key, ctx.whiteAtBottom);
+        return;
     }
 }
 
@@ -612,6 +761,9 @@ int main() {
                     ctx.result = GameResult::DRAW;
                     ctx.resultReason = "stalemate";
                 }
+            } else if (ctx.rules.fiftyMoveRule && ctx.board.halfmoveClock() >= 100) {
+                ctx.result = GameResult::DRAW;
+                ctx.resultReason = "fifty-move rule";
             }
         } else if (ctx.state == AppState::InEditor) {
             if (!ctx.editorPalette.focused) highlights.cursorSquare = ctx.cursorSquare;
@@ -624,6 +776,10 @@ int main() {
                 highlights.checkSquare = ctx.analysisBoard.kingSquare(ctx.analysisBoard.sideToMove());
             }
         }
+
+        bool inThemeScreen = (ctx.state == AppState::MainMenu && ctx.menu.subScreen == MenuSubScreen::Theme
+                              && !ctx.menu.themeEditingField);
+        if (inThemeScreen) tickThemePreview(ctx.menu.themePreview);
 
         std::string savedStatus = ctx.statusMessage;
         if (savedStatus.empty()) savedStatus = autoStatusLine(ctx, ctx.board, inCheck);
@@ -641,7 +797,11 @@ int main() {
             continue;
         }
 
-        KeyPress kp = input::readKey();
+        // The Theme screen's live mate-in-1 demo needs to keep animating
+        // even with no key pressed, so it polls with a short timeout there;
+        // everywhere else we still block indefinitely (no busy-waiting).
+        KeyPress kp = input::readKey(inThemeScreen ? 120 : -1);
+        if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
 
         if (ctx.confirm.active()) { handleConfirmKey(ctx, kp); continue; }
@@ -685,8 +845,10 @@ int main() {
             }
             continue;
         }
-        // InAnalysis / a finished InGame: no cursor interactions defined
-        // yet beyond what's already handled above; press T for commands.
+        if (ctx.state == AppState::InAnalysis) {
+            handleAnalysisKey(ctx, router, kp);
+            continue;
+        }
     }
     }
 
