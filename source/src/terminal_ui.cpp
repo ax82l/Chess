@@ -1,5 +1,22 @@
 // terminal_ui.cpp
-// Chess by ax82l
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "terminal_ui.hpp"
 #include "content_text.hpp"
 #include <iostream>
@@ -118,6 +135,17 @@ namespace {
                     out << leftMark << ansiFg(dot) << "\u25CF" << ansiBg(bg) << rightMark;
                 } else {
                     RGB fg = (p.color == Color::WHITE) ? theme.whitePieceColor() : theme.blackPieceColor();
+                    // A legal destination that's occupied is a capture —
+                    // there's no empty square to put a dot on, so instead
+                    // bracket the piece itself in the same color as the
+                    // dots, unless the cursor/selection marks are already
+                    // claiming that spot (those take priority).
+                    bool isCaptureTarget = !p.isEmpty() && isLegalDestination(sq, hl);
+                    if (isCaptureTarget && !isCursor && !isSelected) {
+                        RGB dot = theme.legalMoveDot();
+                        leftMark = ansiFg(dot) + BOLD + "[" + RESET + ansiBg(bg);
+                        rightMark = ansiFg(dot) + BOLD + "]" + RESET + ansiBg(bg);
+                    }
                     out << leftMark << ansiFg(fg) << glyphFor(p, theme.pieceShape) << ansiBg(bg) << rightMark;
                 }
                 out << RESET;
@@ -147,7 +175,7 @@ namespace {
             out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << mainMenuItemLabel(item)
                 << (selected ? RESET : "") << "\n";
         }
-        out << "\n Arrows to move, Enter to select, T for commands.\n";
+        out << "\n";
     }
 
     void renderModeSelect(const AppContext& ctx, std::ostringstream& out) {
@@ -167,7 +195,7 @@ namespace {
             out << (selected ? BOLD : "") << (selected ? "[" : " ") << items[i]
                 << (selected ? "]" : " ") << (selected ? RESET : "") << "   ";
         }
-        out << "\n\n Arrows to move, Enter to select, Escape to go back.\n";
+        out << "\n";
     }
 
     void renderThemeScreen(const AppContext& ctx, std::ostringstream& out) {
@@ -208,8 +236,6 @@ namespace {
         }
         if (ctx.menu.themeEditingField) {
             out << "\n Type a hex color and press Enter (Escape cancels): ";
-        } else {
-            out << "\n Arrows to move, Enter to edit/cycle, Escape to go back.\n";
         }
     }
 
@@ -223,7 +249,6 @@ namespace {
             bool selected = (static_cast<int>(i) == ctx.menu.settingsList.index);
             out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
         }
-        out << "\n Arrows to move, Enter to select, Escape to go back.\n";
     }
 
     void renderGameRulesScreen(const AppContext& ctx, std::ostringstream& out) {
@@ -240,8 +265,6 @@ namespace {
             bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
             out << (selected ? "  > " : "    ") << labels[i] << "\n";
         }
-        out << "\n Game rules are saved/loaded manually — unlike Theme/Settings, they never autosave.\n";
-        out << " Arrows to move, Enter to toggle/select, Escape to go back.\n";
     }
 
     void renderTextPage(const AppContext& ctx, const std::vector<std::string>& lines, std::ostringstream& out) {
@@ -252,14 +275,12 @@ namespace {
             int idx = top + i;
             out << " " << (idx < static_cast<int>(lines.size()) ? lines[idx] : "") << "\n";
         }
-        out << "\n Arrows scroll. Scroll up past the top to reach Exit, Enter to leave.\n";
     }
 
     void renderConfirm(const AppContext& ctx, std::ostringstream& out) {
         out << "\n\n   " << ctx.confirm.prompt << "\n\n   ";
         out << (ctx.confirm.index == 0 ? BOLD : "") << (ctx.confirm.index == 0 ? "[Yes]" : " Yes ") << RESET << "   ";
         out << (ctx.confirm.index == 1 ? BOLD : "") << (ctx.confirm.index == 1 ? "[No]" : " No ") << RESET << "\n";
-        out << "\n   Arrows to choose, Enter to confirm.\n";
     }
 
     void renderChatPromptSuffix(const AppContext& ctx, std::ostringstream& out) {
@@ -305,7 +326,6 @@ namespace {
                 out << (selected ? "  > " : "    ") << labels[i] << "\n";
             }
             if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
-            out << "\n Arrows to move, Enter to toggle, Escape to go back.\n";
             return;
         }
 

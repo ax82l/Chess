@@ -1,6 +1,22 @@
 // puzzle_gen.hpp
-// Chess by ax82l
-//
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 // Generates realistic, mid-game-looking, fully verified "mate in N" puzzles
 // by playing out a random-but-legal game for a while (so the board ends up
 // full of pieces the way a real game would, not a hand-built skeleton) and

@@ -1,5 +1,22 @@
 // color_theme.cpp
-// Chess by ax82l
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "color_theme.hpp"
 #include <algorithm>
 #include <cmath>
@@ -205,6 +222,37 @@ RGB ensureContrast(const RGB& color, const RGB& background, double minRatio) {
         if (contrastRatio(attempt, background) >= minRatio) return attempt;
     }
     return attempt; // best effort if we hit the clamp before reaching the target
+}
+
+RGB ensureContrastAgainstAll(const RGB& color, const std::vector<RGB>& backgrounds, double minRatio) {
+    auto worstRatio = [&](const RGB& c) {
+        double worst = 1e18;
+        for (const RGB& bg : backgrounds) worst = std::min(worst, contrastRatio(c, bg));
+        return worst;
+    };
+
+    if (worstRatio(color) >= minRatio) return color;
+
+    HSL hsl = rgbToHsl(color);
+    RGB best = color;
+    double bestWorst = worstRatio(color);
+
+    // Scan a range of lightness offsets in both directions (not just one,
+    // like the single-background version — with several targets pulling
+    // in different directions, the "obviously correct" direction isn't
+    // always obvious) and keep whichever clears every target first, or
+    // failing that, whichever gets closest overall.
+    for (int step = -16; step <= 16; step++) {
+        if (step == 0) continue;
+        HSL candidate = hsl;
+        candidate.l = std::clamp(hsl.l + step * 0.04, 0.0, 1.0);
+        RGB attempt = hslToRgb(candidate);
+        double worst = worstRatio(attempt);
+        if (worst >= minRatio) return attempt;
+        if (worst > bestWorst) { bestWorst = worst; best = attempt; }
+    }
+    return best; // best effort — improves on the original even if no
+                 // single lightness value clears every target at once
 }
 
 } // namespace chess::ui

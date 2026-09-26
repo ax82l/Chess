@@ -1,6 +1,22 @@
 // app_context.hpp
-// Chess by ax82l
-//
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 // Single shared bundle of state passed to every command and to the
 // renderer. This is the "world" the whole app operates on.
 #pragma once
@@ -63,8 +79,8 @@ struct ThemePreviewState {
     Square moveTo = NO_SQUARE;
     Square checkedKingSquare = NO_SQUARE;
 
-    static constexpr int kRevealAfterMs = 700;   // "before" position holds this long
-    static constexpr int kCycleMs = 3000;         // then the whole cycle restarts
+    static constexpr int kRevealAfterMs = 1600;  // "before" position holds this long
+    static constexpr int kCycleMs = 4000;         // then the whole cycle restarts
 
     void reset() { initialized = false; }
 };

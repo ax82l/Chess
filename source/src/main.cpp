@@ -1,15 +1,29 @@
 // main.cpp
-// Chess by ax82l
-//
-// v0.2.1: the cursor now reaches almost everything commands could already
-// do — a live Theme preview, a real (if mostly placeholder) Settings
-// screen, a Game Rules toggle screen, scrollable Help/About pages, a full
-// piece-placement Editor, and an in-game Resign/Draw/New game panel — with
-// slash commands kept as the fast path once you know the app. The command
-// line (T) now stays open across multiple lines until Escape closes it.
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <iostream>
+#include <mutex>
 #include <string>
+#include <thread>
 #include "app_context.hpp"
 #include "command.hpp"
 #include "content_text.hpp"
@@ -217,10 +231,127 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
 }
 
 // --- Theme screen ---
-// Advances the Theme screen's live mate-in-1 demo: generates a fresh one
-// the first time it's called after Theme opens, then flips from "before"
-// to "after" (with highlights) partway through each ~3s cycle, then loops.
+// A ready-to-show demo frame: the position right before the mating move,
+// the position after, and what to highlight.
+struct ThemePreviewFrame {
+    Board before;
+    Board after;
+    Square moveFrom = NO_SQUARE;
+    Square moveTo = NO_SQUARE;
+    Square checkedKingSquare = NO_SQUARE;
+};
+
+ThemePreviewFrame generateOneThemePreviewFrame() {
+    // Try for a richer, mid-game-looking position first (self-play +
+    // verified mate-search); fall back to the fast bare-king skeleton
+    // generator if it doesn't find one in time. This runs on a background
+    // thread (see ThemePreviewProducer below), so taking a little while is
+    // fine — it never blocks the UI.
+    PuzzleGenParams params;
+    params.maxOurMoves = 2;
+    params.timePerAttempt = std::chrono::milliseconds(20);
+    params.maxCandidatePositions = 30;
+    params.minPlies = 8;
+    params.maxPlies = 45;
+
+    ThemePreviewFrame frame;
+    if (auto puzzle = generatePuzzle(params)) {
+        // Fast-forward to the position right before the final mating move,
+        // so what's shown is always the actual checkmate (with a
+        // guaranteed check to highlight) even if the line has more moves.
+        Board before = puzzle->position;
+        for (size_t i = 0; i + 1 < puzzle->line.size(); i++) {
+            UndoInfo u;
+            before.makeMove(puzzle->line[i], u);
+        }
+        Move finalMove = puzzle->line.back();
+        Board after = before;
+        UndoInfo u2;
+        after.makeMove(finalMove, u2);
+
+        frame.before = before;
+        frame.after = after;
+        frame.moveFrom = finalMove.from;
+        frame.moveTo = finalMove.to;
+        frame.checkedKingSquare = after.kingSquare(after.sideToMove());
+        return frame;
+    }
+
+    // Fallback: always succeeds, just less visually busy.
+    while (true) {
+        auto mate = generateRandomMateIn1();
+        if (mate) {
+            frame.before = mate->before;
+            frame.after = mate->after;
+            frame.moveFrom = mate->mateMove.from;
+            frame.moveTo = mate->mateMove.to;
+            frame.checkedKingSquare = mate->after.kingSquare(mate->after.sideToMove());
+            return frame;
+        }
+        // generateRandomMateIn1() failing is vanishingly unlikely; loop
+        // rather than return a half-built frame.
+    }
+}
+
+// Generates Theme-preview frames on a dedicated background thread, one
+// ahead of what's currently shown, so tickThemePreview() never blocks the
+// main loop (and therefore never makes cursor/menu input feel laggy) no
+// matter how long a given generation attempt takes. Lives for the whole
+// process (see the function-local static below) — idle and thread-safe to
+// leave sitting with a frame ready even while the Theme screen is closed.
+class ThemePreviewProducer {
+public:
+    ThemePreviewProducer() {
+        worker_ = std::thread([this] { workerLoop(); });
+    }
+    ~ThemePreviewProducer() {
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_ = true;
+        }
+        cv_.notify_all();
+        if (worker_.joinable()) worker_.join();
+    }
+
+    // Non-blocking: returns a frame if the worker has one ready, else
+    // nullopt (call again next tick — the worker is almost always ahead).
+    std::optional<ThemePreviewFrame> tryTakeNext() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!ready_) return std::nullopt;
+        ThemePreviewFrame frame = *ready_;
+        ready_.reset();
+        cv_.notify_all(); // wake the worker to start on the next one
+        return frame;
+    }
+
+private:
+    void workerLoop() {
+        while (true) {
+            {
+                std::unique_lock<std::mutex> lock(mutex_);
+                cv_.wait(lock, [this] { return stop_ || !ready_.has_value(); });
+                if (stop_) return;
+            }
+            ThemePreviewFrame frame = generateOneThemePreviewFrame();
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (stop_) return;
+            ready_ = frame;
+        }
+    }
+
+    std::thread worker_;
+    std::mutex mutex_;
+    std::condition_variable cv_;
+    std::optional<ThemePreviewFrame> ready_;
+    bool stop_ = false;
+};
+
+// Advances the Theme screen's live mate-in-1 demo: pulls a fresh one from
+// the background producer the first time it's called after Theme opens,
+// then flips from "before" to "after" (with highlights) partway through
+// each cycle, then loops.
 void tickThemePreview(ThemePreviewState& state) {
+    static ThemePreviewProducer producer;
     auto now = std::chrono::steady_clock::now();
 
     // If the cycle just ended, drop back to "uninitialized" first, so the
@@ -232,46 +363,13 @@ void tickThemePreview(ThemePreviewState& state) {
     }
 
     if (!state.initialized) {
-        // Try for a richer, mid-game-looking position first (self-play +
-        // verified mate-search) — but keep its budget tight and always
-        // fall back to the fast bare-king skeleton generator if it
-        // doesn't find one in time, so the preview never stalls.
-        PuzzleGenParams params;
-        params.maxOurMoves = 2;
-        params.timePerAttempt = std::chrono::milliseconds(20);
-        params.maxCandidatePositions = 30;
-        params.minPlies = 8;
-        params.maxPlies = 45;
-
-        if (auto puzzle = generatePuzzle(params)) {
-            // Fast-forward to the position right before the final mating
-            // move, so what's shown is always the actual checkmate (with a
-            // guaranteed check to highlight) even if the found line has
-            // more than one move in it.
-            Board before = puzzle->position;
-            for (size_t i = 0; i + 1 < puzzle->line.size(); i++) {
-                UndoInfo u;
-                before.makeMove(puzzle->line[i], u);
-            }
-            Move finalMove = puzzle->line.back();
-            Board after = before;
-            UndoInfo u2;
-            after.makeMove(finalMove, u2);
-
-            state.beforeBoard = before;
-            state.afterBoard = after;
-            state.moveFrom = finalMove.from;
-            state.moveTo = finalMove.to;
-            state.checkedKingSquare = after.kingSquare(after.sideToMove());
-        } else {
-            auto mate = generateRandomMateIn1();
-            if (!mate) return; // vanishingly unlikely; just try again next tick
-            state.beforeBoard = mate->before;
-            state.afterBoard = mate->after;
-            state.moveFrom = mate->mateMove.from;
-            state.moveTo = mate->mateMove.to;
-            state.checkedKingSquare = mate->after.kingSquare(mate->after.sideToMove());
-        }
+        auto frame = producer.tryTakeNext();
+        if (!frame) return; // not ready yet — the producer is almost always ahead; try again next tick
+        state.beforeBoard = frame->before;
+        state.afterBoard = frame->after;
+        state.moveFrom = frame->moveFrom;
+        state.moveTo = frame->moveTo;
+        state.checkedKingSquare = frame->checkedKingSquare;
         state.phaseStart = now;
         state.showingAfter = false;
         state.initialized = true;

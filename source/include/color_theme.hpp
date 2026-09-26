@@ -1,6 +1,22 @@
 // color_theme.hpp
-// Chess by ax82l
-//
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 // Every color the UI ever draws (last-move highlight, check highlight,
 // legal-move dots) is DERIVED mathematically from the two theme colors
 // (light square / dark square) rather than hardcoded. This guarantees that
@@ -8,6 +24,7 @@
 // from the board and from each other.
 #pragma once
 #include <string>
+#include <vector>
 #include <optional>
 
 namespace chess::ui {
@@ -65,6 +82,15 @@ double contrastRatio(const RGB& a, const RGB& b);
 // Guarantees highlights never silently blend into the board.
 RGB ensureContrast(const RGB& color, const RGB& background, double minRatio = 1.6);
 
+// Same idea, but against MULTIPLE backgrounds at once — e.g. a highlight
+// needs to stay readable whether the square it's drawn on is empty, has a
+// white piece on it, or has a black piece on it, not just against the bare
+// square color. Scans a range of lightness offsets and returns the first
+// one that clears minRatio against every target; if none clears all of
+// them (a genuinely tight color scheme), returns whichever offset gets the
+// closest — always an improvement, never a crash or an infinite loop.
+RGB ensureContrastAgainstAll(const RGB& color, const std::vector<RGB>& backgrounds, double minRatio = 1.6);
+
 // Enforces a hard lightness boundary: white pieces are never allowed to
 // drop below `thresholdL`, black pieces never allowed to rise above it.
 // The user can freely pick any hue/saturation for their piece color; only
@@ -99,15 +125,21 @@ struct Theme {
     // the board. Purely cosmetic — toggled from the Theme screen.
     bool showCoordinates = true;
 
-    RGB lastMoveLight() const { return ensureContrast(deriveHighlight(lightSquare), lightSquare); }
-    RGB lastMoveDark()  const { return ensureContrast(deriveHighlight(darkSquare), darkSquare); }
+    RGB lastMoveLight() const {
+        return ensureContrastAgainstAll(deriveHighlight(lightSquare), {lightSquare, whitePieceColor(), blackPieceColor()});
+    }
+    RGB lastMoveDark() const {
+        return ensureContrastAgainstAll(deriveHighlight(darkSquare), {darkSquare, whitePieceColor(), blackPieceColor()});
+    }
 
     RGB checkColor() const {
         RGB c = deriveCheckColor(checkPreference);
-        // Check must read clearly against whichever square the king sits on,
-        // so we guard against both possible backgrounds and take the safer result.
-        RGB guardedLight = ensureContrast(c, lightSquare);
-        RGB guardedDark  = ensureContrast(c, darkSquare);
+        // Check must read clearly no matter which square/piece-color combo
+        // the checked king happens to be on, so we guard against every
+        // possible background (both square colors, both piece colors) and
+        // take the safer result.
+        RGB guardedLight = ensureContrastAgainstAll(c, {lightSquare, whitePieceColor(), blackPieceColor()});
+        RGB guardedDark  = ensureContrastAgainstAll(c, {darkSquare, whitePieceColor(), blackPieceColor()});
         // Prefer the one closer to the original derived color (least distorted).
         auto dist = [](const RGB& a, const RGB& b) {
             return (a.r-b.r)*(a.r-b.r) + (a.g-b.g)*(a.g-b.g) + (a.b-b.b)*(a.b-b.b);

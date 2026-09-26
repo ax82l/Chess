@@ -1,5 +1,22 @@
 // command.cpp
-// Chess by ax82l
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "command.hpp"
 #include "color_theme.hpp"
 #include "notation.hpp"
@@ -221,7 +238,7 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "gm", {},
         "/gm <rule> <value>",
-        "Set a game rule: show_legal_moves <true|false> or show_all_legal_moves <true|false>.",
+        "Set a game rule: show_legal_moves, show_all_legal_moves, or fifty_move_rule, each <true|false>.",
         false, {AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.size() != 2) {
@@ -242,6 +259,11 @@ CommandRouter::CommandRouter() {
                 ctx.rules.showAllLegalMoves = value;
                 return {true, std::string("show_all_legal_moves set to ") + (value ? "true" : "false") + "."};
             }
+            if (rule == "fifty_move_rule") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for fifty_move_rule."};
+                ctx.rules.fiftyMoveRule = value;
+                return {true, std::string("fifty_move_rule set to ") + (value ? "true" : "false") + "."};
+            }
             return {false, "Unknown rule: '" + args[0] + "'."};
         }
     });
@@ -261,12 +283,22 @@ CommandRouter::CommandRouter() {
     // --- /theme (squares, pieces, and piece shape) ---
     registerCommand({
         "theme", {},
-        "/theme s|p ...",
-        "/theme s <light-hex> <dark-hex> | /theme p <white-hex> <black-hex> | /theme p shape <normal|letter|blindfold>",
+        "/theme s|p|showcoordinates ...",
+        "/theme s <light-hex> <dark-hex> | /theme p <white-hex> <black-hex> | /theme p shape <normal|letter|blindfold> | /theme showcoordinates <true|false>",
         true, {},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
-            if (args.empty() || (args[0] != "s" && args[0] != "p")) {
-                return {false, "Usage: /theme s <light-hex> <dark-hex>  or  /theme p <white-hex> <black-hex>  or  /theme p shape <normal|letter|blindfold>"};
+            if (args.empty() || (args[0] != "s" && args[0] != "p" && toLower(args[0]) != "showcoordinates")) {
+                return {false, "Usage: /theme s <light-hex> <dark-hex>  or  /theme p <white-hex> <black-hex>  or  /theme p shape <normal|letter|blindfold>  or  /theme showcoordinates <true|false>"};
+            }
+
+            if (toLower(args[0]) == "showcoordinates") {
+                bool value;
+                if (args.size() != 2 || !parseBool(args[1], value)) {
+                    return {false, "Usage: /theme showcoordinates <true|false>"};
+                }
+                ctx.settings.theme.showCoordinates = value;
+                saveSettings(ctx.settings);
+                return {true, std::string("Show coordinates set to ") + (value ? "true" : "false") + "."};
             }
 
             if (args[0] == "s") {

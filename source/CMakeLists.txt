@@ -7,6 +7,8 @@ project(chess_tui CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+find_package(Threads REQUIRED)
+
 add_executable(chess_tui
     src/main.cpp
     src/board.cpp
@@ -23,3 +25,4 @@ add_executable(chess_tui
 )
 
 target_include_directories(chess_tui PRIVATE include)
+target_link_libraries(chess_tui PRIVATE Threads::Threads)

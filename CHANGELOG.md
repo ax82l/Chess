@@ -1,69 +1,34 @@
 # CHANGELOG.md
-# Chess by ax82l
+# Copyright (C) 2026 ax82l
 
-## [0.3.0] - 2026-09-25
+## [0.3.1] - 2026-09-25
 ### Added
-- **Undo/Redo**: full move-history stack (`HistoryEntry` now carries the
-  `UndoInfo` needed to unmake a move in O(1), no replay needed). Undo
-  appears in the in-game side panel whenever there's a move to take back
-  (reachable by cursor, same as Resign/Draw/New game); Redo appears only
-  right after an Undo and disappears the moment a new move is played.
-- **Fifty-move rule**: new toggleable Game Rule — when on (default), the
-  game is automatically declared a draw once 50 full moves pass with no
-  capture or pawn push.
-- **Game Rules: Save/Load**, both manual, always — reachable from the
-  Game Rules screen. Unlike Settings/Theme, game rules are never
-  autosaved and never auto-imported on launch; you decide when they load.
-- **Theme: Show coordinates** toggle (rank numbers / file letters around
-  the board).
-- **Theme: live auto-playing preview** — every 3 seconds, a fresh legal
-  position is generated and shown right before its mating move, then
-  played out with check/last-move highlighting. The generator first tries
-  for a realistic, mid-game-looking position (random self-play + a
-  verified forced-mate search); if that doesn't turn one up within its
-  tight time budget, it falls back to a fast, always-succeeds bare-king
-  skeleton generator — so the preview is occasionally a full, busy board
-  and never stalls.
-- **New Game: Play button**, reachable from the bottom bar, so you can
-  finish adjusting Game Rules / editing the board and start whenever
-  you're ready, instead of only via the mode row's Enter shortcut.
-- **Analysis: Exit**, reachable by cursor (same panel pattern as
-  Game/Editor) — no longer requires typing `/exit`.
-- Input handling now supports non-blocking, timeout-based reads (needed
-  for the Theme preview's 3-second cycle) alongside the existing
-  blocking mode used everywhere else.
-- New internal modules: `mate_finder` (fast reverse-constructed mate-in-1
-  skeletons), `mate_search` (AND/OR forced-mate search, no evaluation
-  function needed), and `puzzle_gen` (random self-play + `mate_search`
-  verification) — together power the Theme preview above, and are
-  reusable later for a full Puzzles feature once UCI engine import
-  exists (a real engine is a far better judge/generator for that than
-  these modules were ever meant to be — see Removed).
+- **`/theme showcoordinates <true|false>`** — the Show Coordinates toggle
+  now has a slash-command equivalent, matching every other Theme setting.
 
 ### Changed
-- **Settings/Theme now autosave** on every change — no more manual "Save
-  Settings" step. (Game Rules deliberately stay manual — see above.)
-- **Settings screen renamed to Engine Settings** and is now an explicit
-  placeholder for future engine-related options; `/s` behavior is
-  unchanged.
-- **Editor: "Save & Play" → "Save"** — saves the edited position and
-  returns to the New Game menu instead of immediately starting a game,
-  so you can still tweak Game Rules or other settings first. The edited
-  position now persists as the template for the next game (via the New
-  Game "Play" button or the mode row) instead of being reset every time
-  the Editor is reopened.
-- `settings_persistence` rewritten around a shared read-merge-write
-  scheme so Settings and Game Rules can independently save to the same
-  file without clobbering each other's keys.
+- **Help rewritten as a full reference** — every slash command (with
+  syntax), plus a walkthrough of each screen (navigation, playing,
+  Editor, Analysis, Theme, Game Rules).
+- **About rewritten to describe the project itself** — what it is, its
+  design philosophy (keyboard-first, mathematically-derived theming),
+  what you can do with it today, and where it's headed — instead of a
+  version-specific changelog-style blurb.
+- Removed the repeated one-line control reminders at the bottom of the
+  main menu, New Game, Theme, Engine Settings, Game Rules, Help/About,
+  the Yes/No confirm dialog, and the Editor's castling-rights screen
+  (things like "Arrows to move, Enter to select, Escape to go back").
+  Controls are consistent across the whole app and now documented once,
+  properly, in Help — repeating them on every screen was just noise.
+  Prompts that convey actual state (e.g. "Type a hex color and press
+  Enter") were kept.
 
-### Removed
-- **Manual "Save Settings"** — replaced by autosave (see Changed).
-- A from-scratch Puzzles feature (rating system + background generation
-  pool) was built, then deliberately backed out before release: a real
-  imported UCI engine will be a much stronger judge/generator for that
-  (mate search, eval swings, "only move" detection) than a purpose-built
-  module here — that feature is deferred to whenever engine import
-  lands, rather than shipped as a weaker placeholder now.
+### Fixed
+- **`/gm` was silently missing `fifty_move_rule`** — it accepted
+  `show_legal_moves` and `show_all_legal_moves` but had no way to set the
+  fifty-move rule from the command line, even though the Game Rules
+  *screen* already supported toggling it. `/gm fifty_move_rule <true|false>`
+  now works.
 
 ## [0.2.2] - 2026-09-23
 ### Added
