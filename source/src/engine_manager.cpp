@@ -196,6 +196,11 @@ EngineInfo* EngineManager::find(const std::string& id) {
     return nullptr;
 }
 
+const EngineInfo* EngineManager::find(const std::string& id) const {
+    for (const auto& e : engines_) if (e.id == id) return &e;
+    return nullptr;
+}
+
 bool EngineManager::queryOptions(const std::string& id, std::string& error) {
     EngineInfo* target = find(id);
     if (!target) { error = "Unknown engine."; return false; }

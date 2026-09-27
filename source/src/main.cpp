@@ -56,6 +56,68 @@ void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& lega
     ctx.redoStack.clear();
 }
 
+char promotionUciChar(PieceType t) {
+    switch (t) {
+        case PieceType::QUEEN:  return 'q';
+        case PieceType::ROOK:   return 'r';
+        case PieceType::BISHOP: return 'b';
+        case PieceType::KNIGHT: return 'n';
+        default: return '\0';
+    }
+}
+
+std::string moveToUci(const Move& m) {
+    std::string s = squareToString(m.from) + squareToString(m.to);
+    char p = promotionUciChar(m.promotion);
+    if (p) s += p;
+    return s;
+}
+
+// Called once per frame while a PvE/EvE game is ongoing. If it's an
+// engine's turn, blocks for that engine's search and plays whatever move
+// it returns; a human's turn (nullptr on that side) is a no-op. A
+// disconnect at any point during this ends the game the same way
+// resigning would, crediting the other side — it's the same outcome a
+// human dropping out mid-game would produce.
+void playEngineTurnIfNeeded(AppContext& ctx) {
+    if (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING) return;
+    if (ctx.currentGameMode == GameMode::PvP) return;
+
+    Color mover = ctx.board.sideToMove();
+    UciEngine* engine = (mover == Color::WHITE) ? ctx.gameEngineWhite.get() : ctx.gameEngineBlack.get();
+    if (!engine) return; // this side is human-controlled
+
+    auto disconnect = [&](const std::string& reason) {
+        ctx.result = (mover == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
+        ctx.resultReason = reason;
+        ctx.statusMessage = "Engine disconnected — game ended.";
+    };
+
+    if (!engine->alive()) { disconnect("engine disconnected"); return; }
+
+    engine->setPosition(ctx.board.toFEN());
+    SearchLimits limits;
+    limits.movetimeMs = 1000; // placeholder fixed think time until real time controls exist
+    EngineResult result = engine->search(limits);
+
+    if (!engine->alive()) { disconnect("engine disconnected"); return; }
+
+    std::vector<Move> legalMoves = ctx.board.generateLegalMoves();
+    const Move* matched = nullptr;
+    for (const Move& m : legalMoves) {
+        if (moveToUci(m) == result.bestMoveUci) { matched = &m; break; }
+    }
+    if (!matched) {
+        // Defensive: a UCI-compliant engine shouldn't reach this, but an
+        // unplayable reply must not spin the game forever retrying it.
+        ctx.statusMessage = "Engine returned an unplayable move (" + result.bestMoveUci + ") — game paused.";
+        ctx.gameEngineWhite.reset();
+        ctx.gameEngineBlack.reset();
+        return;
+    }
+    commitMove(ctx, *matched, legalMoves);
+}
+
 Square moveCursor(Square cur, Key dir, bool whiteAtBottom) {
     int file = fileOf(cur), rank = rankOf(cur);
     switch (dir) {
@@ -158,6 +220,72 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
     }
 }
 
+// Launches one engine process for a PvE/EvE game: connects, then replays
+// every stored option value for it (same as /sendraw's session, but this
+// one belongs to the game itself and lives until the game ends).
+std::unique_ptr<UciEngine> launchEngineForGame(AppContext& ctx, const std::string& id, std::string& error) {
+    if (id.empty()) { error = "No engine chosen."; return nullptr; }
+    EngineInfo* found = ctx.engineManager.find(id);
+    if (!found) { error = "The chosen engine is no longer available."; return nullptr; }
+    auto engine = std::make_unique<UciEngine>(*found);
+    if (!engine->connect()) {
+        error = "Couldn't start '" + found->displayName + "': " + engine->lastError();
+        return nullptr;
+    }
+    for (const auto& [optName, value] : ctx.engineManager.optionValuesFor(id)) {
+        engine->setOption(optName, value);
+    }
+    return engine;
+}
+
+// Starts a PvE or EvE game: launches whichever engine(s) that mode needs,
+// then resets the board exactly like /n does. Leaves the New Game screen
+// untouched (with an error in statusMessage) if an engine wasn't chosen or
+// wouldn't start, so a broken engine never strands the person in a game
+// with nothing controlling one of the sides.
+void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode) {
+    std::string error;
+    std::unique_ptr<UciEngine> white, black;
+
+    if (mode == GameMode::PvE) {
+        if (ctx.pveEngineId.empty()) { ctx.statusMessage = "Choose an engine first."; return; }
+        auto engine = launchEngineForGame(ctx, ctx.pveEngineId, error);
+        if (!engine) { ctx.statusMessage = error; return; }
+        if (ctx.pveHumanIsWhite) black = std::move(engine); else white = std::move(engine);
+    } else if (mode == GameMode::EvE) {
+        if (ctx.eveWhiteEngineId.empty() || ctx.eveBlackEngineId.empty()) {
+            ctx.statusMessage = "Choose both White's and Black's engines first.";
+            return;
+        }
+        white = launchEngineForGame(ctx, ctx.eveWhiteEngineId, error);
+        if (!white) { ctx.statusMessage = error; return; }
+        black = launchEngineForGame(ctx, ctx.eveBlackEngineId, error);
+        if (!black) { ctx.statusMessage = error; return; }
+    } else {
+        return; // PvP has its own path; this function is only for engine games
+    }
+
+    CommandOutcome outcome;
+    router.tryHandle("/n", ctx, outcome);
+    ctx.currentGameMode = mode;
+    ctx.gameEngineWhite = std::move(white);
+    ctx.gameEngineBlack = std::move(black);
+    ctx.whiteAtBottom = (mode == GameMode::EvE) || ctx.pveHumanIsWhite;
+    ctx.menu.subScreen = MenuSubScreen::None;
+    ctx.statusMessage = outcome.message;
+}
+
+// Opens the Engine Settings overlay in "pick an opponent" mode: Enter on
+// an engine row assigns it to `target` and closes the overlay, instead of
+// opening that engine's option list.
+void openEnginePicker(AppContext& ctx, EngineSettingsOverlay::PickTarget target) {
+    ctx.engineManager.rescan();
+    ctx.settingsOpen = true;
+    ctx.engineSettingsUi.pane = EngineSettingsPane::EngineList;
+    ctx.engineSettingsUi.engineList.index = 0;
+    ctx.engineSettingsUi.pickTarget = target;
+}
+
 // --- Main menu: New Game mode-select sub-screen ---
 void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
@@ -178,7 +306,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
                 ctx.statusMessage = outcome.message;
                 ctx.menu.subScreen = MenuSubScreen::None;
             } else {
-                ctx.statusMessage = "Engine import isn't implemented yet. Try PvP for now.";
+                startEngineGame(ctx, router, ctx.menu.modeSelection);
             }
         }
         return;
@@ -186,7 +314,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
 
     std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
     if (ctx.menu.modeSelection == GameMode::PvP) items.push_back("Flip board");
-    if (ctx.menu.modeSelection == GameMode::PvE) items.push_back("Choose engine");
+    if (ctx.menu.modeSelection == GameMode::PvE) { items.push_back("Choose engine"); items.push_back("Play as"); }
     if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
     items.push_back("Exit");
 
@@ -206,7 +334,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
             ctx.statusMessage = outcome.message;
             ctx.menu.subScreen = MenuSubScreen::None;
         } else {
-            ctx.statusMessage = "Engine import isn't implemented yet. Try PvP for now.";
+            startEngineGame(ctx, router, ctx.menu.modeSelection);
         }
     } else if (item == "Game rules") {
         ctx.menu.subScreen = MenuSubScreen::GameRules;
@@ -223,10 +351,17 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
     } else if (item == "Flip board") {
         ctx.autoFlipForMover = !ctx.autoFlipForMover;
         ctx.statusMessage = std::string("Flip board: ") + (ctx.autoFlipForMover ? "on" : "off");
+    } else if (item == "Choose engine") {
+        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::PveOpponent);
+    } else if (item == "White engine") {
+        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveWhite);
+    } else if (item == "Black engine") {
+        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveBlack);
+    } else if (item == "Play as") {
+        ctx.pveHumanIsWhite = !ctx.pveHumanIsWhite;
+        ctx.statusMessage = std::string("Playing as ") + (ctx.pveHumanIsWhite ? "White" : "Black") + ".";
     } else if (item == "Exit") {
         ctx.menu.subScreen = MenuSubScreen::None;
-    } else {
-        ctx.statusMessage = "No engines imported yet.";
     }
 }
 
@@ -499,7 +634,7 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
 
     if (ui_.pane == EngineSettingsPane::EngineList) {
         int rowCount = static_cast<int>(ctx.engineManager.engines().size()) + 2; // + Rescan + Exit
-        if (kp.key == Key::Escape) { ctx.settingsOpen = false; return; }
+        if (kp.key == Key::Escape) { ctx.settingsOpen = false; ui_.pickTarget = EngineSettingsOverlay::PickTarget::None; return; }
         if (kp.key == Key::Up)   { ui_.engineList.move(-1, rowCount); return; }
         if (kp.key == Key::Down) { ui_.engineList.move(1, rowCount); return; }
         if (kp.key != Key::Enter) return;
@@ -508,6 +643,18 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
         int idx = ui_.engineList.index;
         if (idx < static_cast<int>(engines.size())) {
             std::string id = engines[idx].id;
+            if (ui_.pickTarget != EngineSettingsOverlay::PickTarget::None) {
+                switch (ui_.pickTarget) {
+                    case EngineSettingsOverlay::PickTarget::PveOpponent: ctx.pveEngineId = id; break;
+                    case EngineSettingsOverlay::PickTarget::EveWhite:    ctx.eveWhiteEngineId = id; break;
+                    case EngineSettingsOverlay::PickTarget::EveBlack:    ctx.eveBlackEngineId = id; break;
+                    default: break;
+                }
+                ctx.statusMessage = (engines[idx].queried ? engines[idx].displayName : engines[idx].id) + " selected.";
+                ui_.pickTarget = EngineSettingsOverlay::PickTarget::None;
+                ctx.settingsOpen = false;
+                return;
+            }
             std::string error;
             if (!ctx.engineManager.queryOptions(id, error)) { ctx.statusMessage = error; return; }
             ui_.openEngineId = id;
@@ -518,6 +665,7 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
             ui_.engineList.index = 0;
             ctx.statusMessage = "Rescanned engines folder.";
         } else {
+            ui_.pickTarget = EngineSettingsOverlay::PickTarget::None;
             ctx.settingsOpen = false;
         }
         return;
@@ -970,6 +1118,8 @@ int main(int argc, char** argv) {
             ctx.whiteAtBottom = (ctx.board.sideToMove() == Color::WHITE);
         }
 
+        playEngineTurnIfNeeded(ctx);
+
         if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
             legalMoves = ctx.board.generateLegalMoves();
             annotateCheckFlags(ctx.board, legalMoves);
@@ -1037,8 +1187,13 @@ int main(int argc, char** argv) {
 
         // The Theme screen's live mate-in-1 demo needs to keep animating
         // even with no key pressed, so it polls with a short timeout there;
-        // everywhere else we still block indefinitely (no busy-waiting).
-        KeyPress kp = input::readKey(inThemeScreen ? 120 : -1);
+        // an EvE game needs the same thing so the second engine gets to
+        // move without waiting on a keypress that will never come (there's
+        // no human turn in EvE at all). Everywhere else we still block
+        // indefinitely (no busy-waiting).
+        bool eveTicking = (ctx.state == AppState::InGame && ctx.currentGameMode == GameMode::EvE
+                            && ctx.result == GameResult::ONGOING);
+        KeyPress kp = input::readKey((inThemeScreen || eveTicking) ? 120 : -1);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
 

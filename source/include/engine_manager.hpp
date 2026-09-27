@@ -54,6 +54,7 @@ public:
 
     const std::vector<EngineInfo>& engines() const { return engines_; }
     EngineInfo* find(const std::string& id);
+    const EngineInfo* find(const std::string& id) const;
 
     // Runs the "uci" handshake against `id` just long enough to learn its
     // options, then closes that probe connection. No-op (returns true)

@@ -135,6 +135,13 @@ CommandRouter::CommandRouter() {
         "Start (or restart) a game from the current editor position (standard position unless it's been edited and saved).",
         false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            // Starting fresh always retires whatever PvE/EvE engines were
+            // running for the previous game — startEngineGame() (main.cpp)
+            // assigns the new ones right after this returns.
+            if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
+            if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
+            ctx.gameEngineWhite.reset();
+            ctx.gameEngineBlack.reset();
             // ctx.editorBoard is always the "template" for the next game: it
             // defaults to the standard start position and only changes when
             // the user edits and saves a position in the Editor.
@@ -316,6 +323,7 @@ CommandRouter::CommandRouter() {
             ctx.settingsOpen = true;
             ctx.engineSettingsUi.pane = EngineSettingsPane::EngineList;
             ctx.engineSettingsUi.engineList.index = 0;
+            ctx.engineSettingsUi.pickTarget = EngineSettingsOverlay::PickTarget::None;
             return {true, "Engine settings opened."};
         }
     });
@@ -428,6 +436,12 @@ CommandRouter::CommandRouter() {
             if (ctx.state == AppState::MainMenu) {
                 ctx.quitRequested = true;
                 return {true, "Goodbye."};
+            }
+            if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP) {
+                if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
+                if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
+                ctx.gameEngineWhite.reset();
+                ctx.gameEngineBlack.reset();
             }
             ctx.state = AppState::MainMenu;
             ctx.selectedSquare.reset();

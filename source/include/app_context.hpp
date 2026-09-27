@@ -126,6 +126,13 @@ struct EngineSettingsOverlay {
     CursorList engineList;      // index into EngineManager::engines(), + trailing "Rescan"/"Exit" rows
     CursorList optionList;      // index into the open engine's options, + trailing "Set as default"/"Back" rows
     std::string openEngineId;   // which engine's options optionList is browsing (pane == OptionList)
+
+    // When opened from the New Game screen to pick a PvE/EvE opponent
+    // (rather than from /s to edit options), Enter on an engine row
+    // assigns it to this slot and closes the overlay instead of opening
+    // that engine's option list.
+    enum class PickTarget { None, PveOpponent, EveWhite, EveBlack };
+    PickTarget pickTarget = PickTarget::None;
 };
 
 // A Yes/No confirmation, reused for the draw offer and for "Clear board?"
@@ -200,6 +207,19 @@ struct AppContext {
     bool whiteAtBottom = true;
     bool autoFlipForMover = false; // "Flip board" in PvP: board orientation follows whose turn it is
     GameMode currentGameMode = GameMode::PvP;
+
+    // PvE/EvE engine assignment, chosen from the New Game screen. Empty
+    // string = not chosen yet. In PvE, `pveHumanIsWhite` decides which of
+    // gameEngineWhite/gameEngineBlack actually gets used.
+    std::string pveEngineId;
+    bool pveHumanIsWhite = true;
+    std::string eveWhiteEngineId;
+    std::string eveBlackEngineId;
+    // The live sessions for the game in progress — null on whichever side
+    // is human-controlled. Launched when "Play" starts a PvE/EvE game,
+    // torn down when the game ends or a new one starts.
+    std::unique_ptr<UciEngine> gameEngineWhite;
+    std::unique_ptr<UciEngine> gameEngineBlack;
 
     GameRules rules;
     Settings settings;

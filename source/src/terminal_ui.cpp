@@ -99,8 +99,25 @@ namespace {
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
         std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
         if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
-        if (mode == GameMode::PvE) items.push_back("Choose engine");
-        if (mode == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
+        if (mode == GameMode::PvE) {
+            std::string engineLabel = "Choose engine";
+            if (const EngineInfo* e = ctx.engineManager.find(ctx.pveEngineId)) {
+                engineLabel = "Engine: " + (e->queried ? e->displayName : e->id);
+            }
+            items.push_back(engineLabel);
+            items.push_back(std::string("Play as: ") + (ctx.pveHumanIsWhite ? "White" : "Black"));
+        }
+        if (mode == GameMode::EvE) {
+            std::string w = "White engine", b = "Black engine";
+            if (const EngineInfo* e = ctx.engineManager.find(ctx.eveWhiteEngineId)) {
+                w = "White: " + (e->queried ? e->displayName : e->id);
+            }
+            if (const EngineInfo* e = ctx.engineManager.find(ctx.eveBlackEngineId)) {
+                b = "Black: " + (e->queried ? e->displayName : e->id);
+            }
+            items.push_back(w);
+            items.push_back(b);
+        }
         items.push_back("Exit");
         return items;
     }
@@ -242,7 +259,13 @@ namespace {
     void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
         const auto& ui_ = ctx.engineSettingsUi;
         if (ui_.pane == EngineSettingsPane::EngineList) {
-            out << " Engine Settings\n\n";
+            using PickTarget = EngineSettingsOverlay::PickTarget;
+            switch (ui_.pickTarget) {
+                case PickTarget::PveOpponent: out << " Choose an engine to play against\n\n"; break;
+                case PickTarget::EveWhite:    out << " Choose White's engine\n\n"; break;
+                case PickTarget::EveBlack:    out << " Choose Black's engine\n\n"; break;
+                default:                      out << " Engine Settings\n\n"; break;
+            }
             const auto& engines = ctx.engineManager.engines();
             if (engines.empty()) {
                 out << " No engines found.\n";
@@ -255,6 +278,9 @@ namespace {
                 std::string label = (e.queried ? e.displayName : e.id);
                 if (e.builtin) label += " [built-in]";
                 if (e.id == ctx.engineManager.defaultEngineId()) label += " (default)";
+                if (e.id == ctx.pveEngineId) label += " (PvE opponent)";
+                if (e.id == ctx.eveWhiteEngineId) label += " (White)";
+                if (e.id == ctx.eveBlackEngineId) label += " (Black)";
                 if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == e.id
                     && !ctx.activeEngineSession->alive()) {
                     label += "  — disconnected";

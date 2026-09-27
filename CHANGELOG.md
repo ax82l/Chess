@@ -1,6 +1,16 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p2] 2026-09-26
+
+### Added:
+- New Game screen: "Choose engine" (PvE), "White engine"/"Black engine" (EvE) — opens the same engine list in picker mode
+- "Play as: White/Black" toggle for PvE
+- Full PvE/EvE gameplay: the engine receives the current position (FEN), returns a move, it gets validated against legal moves and played — checkmate/stalemate/fifty-move detection all work the same as a human move
+- EvE plays itself through automatically, no input needed
+- Engine disconnect mid-game ends the game as a loss for that side, instead of hanging
+- Old engine processes are cleaned up on `/n` (new game) and `/exit`
+
 ## [0.4.0.p1] 2026-09-26
 
 ### Added:
