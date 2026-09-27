@@ -22,6 +22,9 @@ add_executable(chess_tui
     src/mate_finder.cpp
     src/mate_search.cpp
     src/puzzle_gen.cpp
+    src/process_pipe.cpp
+    src/uci_engine.cpp
+    src/engine_manager.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)

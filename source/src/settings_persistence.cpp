@@ -23,6 +23,7 @@
 #include <fstream>
 #include <sstream>
 #include <map>
+#include <set>
 
 namespace chess {
 
@@ -129,6 +130,55 @@ bool loadGameRules(GameRules& rules) {
     if (auto it = values.find("gm_show_all_legal_moves"); it != values.end()) { rules.showAllLegalMoves = boolFromString(it->second, rules.showAllLegalMoves); found = true; }
     if (auto it = values.find("gm_fifty_move_rule"); it != values.end()) { rules.fiftyMoveRule = boolFromString(it->second, rules.fiftyMoveRule); found = true; }
     return found;
+}
+
+namespace {
+    const std::string kEngineOptPrefix = "engine_opt.";
+}
+
+std::map<std::string, std::string> loadEngineOptionValues(const std::string& engineId) {
+    std::map<std::string, std::string> result;
+    KV values = readAll();
+    std::string prefix = kEngineOptPrefix + engineId + ".";
+    for (const auto& [k, v] : values) {
+        if (k.rfind(prefix, 0) == 0) result[k.substr(prefix.size())] = v;
+    }
+    return result;
+}
+
+bool saveEngineOptionValue(const std::string& engineId, const std::string& optionName, const std::string& value) {
+    KV values = readAll();
+    values[kEngineOptPrefix + engineId + "." + optionName] = value;
+    return writeAll(values);
+}
+
+bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
+    KV values = readAll();
+    std::set<std::string> present(presentEngineIds.begin(), presentEngineIds.end());
+    bool changed = false;
+    for (auto it = values.begin(); it != values.end(); ) {
+        if (it->first.rfind(kEngineOptPrefix, 0) == 0) {
+            std::string rest = it->first.substr(kEngineOptPrefix.size());
+            auto dot = rest.find('.');
+            std::string engineId = (dot == std::string::npos) ? rest : rest.substr(0, dot);
+            if (!present.count(engineId)) { it = values.erase(it); changed = true; continue; }
+        }
+        ++it;
+    }
+    if (!changed) return true; // nothing to prune, no need to touch the file
+    return writeAll(values);
+}
+
+std::string loadDefaultEngineId() {
+    KV values = readAll();
+    auto it = values.find("default_engine_id");
+    return it != values.end() ? it->second : std::string();
+}
+
+bool saveDefaultEngineId(const std::string& engineId) {
+    KV values = readAll();
+    values["default_engine_id"] = engineId;
+    return writeAll(values);
 }
 
 } // namespace chess

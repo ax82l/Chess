@@ -1,5 +1,5 @@
 // chess_types.hpp
-//*
+/*
 
 * Chess — Terminal Chess Platform
 * Copyright (C) 2026 ax82l

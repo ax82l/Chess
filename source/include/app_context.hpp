@@ -28,6 +28,9 @@
 #include "move.hpp"
 #include "app_state.hpp"
 #include "mate_finder.hpp"
+#include "engine_manager.hpp"
+#include "uci_engine.hpp"
+#include <memory>
 
 namespace chess {
 
@@ -48,7 +51,10 @@ enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit 
 // Which sub-screen of the main menu is currently showing. Mutually
 // exclusive by construction (only one is ever "active" at a time), which
 // is why this replaces a pile of separate booleans.
-enum class MenuSubScreen { None, ModeSelect, Theme, Settings, GameRules, Help, About };
+// Engine Settings used to be one of these (MenuSubScreen::Settings); it's
+// now the global overlay below (EngineSettingsOverlay) so /s can open it
+// from anywhere, not just from the main menu.
+enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About };
 
 // A generic vertical cursor list (Up/Down + wraparound), reused for
 // Settings, the Theme field list, the Game Rules list, and the in-game
@@ -98,15 +104,28 @@ struct MenuNavState {
     bool themeEditingField = false; // true while typing a hex value for the focused field
     ThemePreviewState themePreview;
 
-    // Settings screen (placeholder items for now)
-    CursorList settingsList;
-
     // Game Rules screen
     CursorList gameRulesList;
 
     // Help / About: a fixed "Exit" pinned above the scrollable text.
     bool textAtExit = false;
     int textScrollTop = 0;
+};
+
+// Which of the two lists the Engine Settings overlay is currently showing:
+// the list of discovered engines, or (once one is opened) that engine's
+// UCI options.
+enum class EngineSettingsPane { EngineList, OptionList };
+
+// The Engine Settings screen, opened by /s (or the main menu item) on top
+// of whatever's already showing — see AppContext::settingsOpen, which is
+// the real global-overlay flag app_state.hpp describes. /s refuses to
+// open it during an actual PvE/EvE engine game.
+struct EngineSettingsOverlay {
+    EngineSettingsPane pane = EngineSettingsPane::EngineList;
+    CursorList engineList;      // index into EngineManager::engines(), + trailing "Rescan"/"Exit" rows
+    CursorList optionList;      // index into the open engine's options, + trailing "Set as default"/"Back" rows
+    std::string openEngineId;   // which engine's options optionList is browsing (pane == OptionList)
 };
 
 // A Yes/No confirmation, reused for the draw offer and for "Clear board?"
@@ -156,7 +175,19 @@ struct EditorCastlingScreen {
 
 struct AppContext {
     AppState state = AppState::MainMenu;
-    bool settingsOpen = false; // legacy overlay flag kept for command compatibility; menu.subScreen==Settings is the real UI now
+    // True while the Engine Settings overlay (see EngineSettingsOverlay)
+    // is showing on top of whatever `state` is. Nothing else about
+    // `state`/`menu` changes while it's open, so closing it (via /exit or
+    // Escape) drops the person back exactly where they were.
+    bool settingsOpen = false;
+
+    EngineManager engineManager;
+    EngineSettingsOverlay engineSettingsUi;
+    // The one engine process currently kept alive for /sendraw (and, once
+    // hints/PvE/EvE search calls exist, for those too) — lazily launched
+    // on first use, reused across commands, relaunched automatically the
+    // next time it's needed if it disconnects for any reason.
+    std::unique_ptr<UciEngine> activeEngineSession;
 
     Board board;
     std::vector<HistoryEntry> history;

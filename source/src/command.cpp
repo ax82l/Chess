@@ -21,6 +21,7 @@
 #include "color_theme.hpp"
 #include "notation.hpp"
 #include "settings_persistence.hpp"
+#include "uci_engine.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -63,6 +64,39 @@ namespace {
             out << hist[i].san << " ";
         }
         return out.str();
+    }
+
+    // Makes sure ctx.activeEngineSession is a live, ready connection to
+    // the default engine, (re)launching it if it's missing or has died.
+    // Used by /sendraw and (later) hints — everything that just wants
+    // "the engine" without caring whether one happened to be running
+    // already. Returns false with `error` set if there's no default
+    // engine configured or it couldn't be started.
+    bool ensureActiveEngineSession(AppContext& ctx, std::string& error) {
+        if (ctx.activeEngineSession && ctx.activeEngineSession->alive()) return true;
+        ctx.activeEngineSession.reset();
+
+        std::string id = ctx.engineManager.defaultEngineId();
+        if (id.empty()) {
+            error = "No default engine is set. Open Engine Settings (/s) and pick one.";
+            return false;
+        }
+        EngineInfo* found = ctx.engineManager.find(id);
+        if (!found) {
+            error = "The default engine is no longer available. Open Engine Settings (/s) to pick another.";
+            return false;
+        }
+
+        auto engine = std::make_unique<UciEngine>(*found);
+        if (!engine->connect()) {
+            error = "Couldn't start '" + found->displayName + "': " + engine->lastError();
+            return false;
+        }
+        for (const auto& [optName, value] : ctx.engineManager.optionValuesFor(id)) {
+            engine->setOption(optName, value);
+        }
+        ctx.activeEngineSession = std::move(engine);
+        return true;
     }
 
     // Shared by /isan (analysis) — applies a sequence of SAN moves onto
@@ -268,15 +302,47 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /s (settings overlay) ---
+    // --- /s (Engine Settings overlay) ---
     registerCommand({
         "settings", {"s"},
         "/s",
-        "Open settings (works from anywhere; /exit closes it and returns you here).",
+        "Open Engine Settings (works from anywhere except mid-game in PvE/EvE; /exit or Escape closes it and returns you here).",
         true, {},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP) {
+                return {false, "/s is disabled during a PvE/EvE game — the engine is busy playing."};
+            }
+            ctx.engineManager.rescan();
             ctx.settingsOpen = true;
-            return {true, "Settings opened."};
+            ctx.engineSettingsUi.pane = EngineSettingsPane::EngineList;
+            ctx.engineSettingsUi.engineList.index = 0;
+            return {true, "Engine settings opened."};
+        }
+    });
+
+    // --- /sendraw (raw UCI passthrough to the default engine) ---
+    registerCommand({
+        "sendraw", {},
+        "/sendraw <text...>",
+        "Sends a raw line straight to the default engine's stdin and shows whatever it sends back, completely unmodified.",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            if (args.empty()) return {false, "Usage: /sendraw <text>  e.g. /sendraw isready"};
+            std::string error;
+            if (!ensureActiveEngineSession(ctx, error)) return {false, error};
+
+            std::string raw = joinFrom(args, 0);
+            std::vector<std::string> lines = ctx.activeEngineSession->sendRawAndCollect(raw);
+            bool stillAlive = ctx.activeEngineSession->alive();
+
+            std::ostringstream out;
+            for (size_t i = 0; i < lines.size(); i++) { if (i) out << "\n"; out << lines[i]; }
+            if (lines.empty()) out << "(no reply)";
+            if (!stillAlive) {
+                ctx.activeEngineSession.reset();
+                out << "\n[engine session ended — it will restart automatically next time]";
+            }
+            return {true, out.str()};
         }
     });
 
@@ -356,6 +422,7 @@ CommandRouter::CommandRouter() {
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
             if (ctx.settingsOpen) {
                 ctx.settingsOpen = false;
+                ctx.engineSettingsUi.pane = EngineSettingsPane::EngineList;
                 return {true, "Settings closed."};
             }
             if (ctx.state == AppState::MainMenu) {

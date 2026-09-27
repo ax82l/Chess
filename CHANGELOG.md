@@ -1,6 +1,21 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p1] 2026-09-26
+
+### Added:
+- Engine discovery: drop any UCI engine executable into the auto-created `engines/` folder; also scans `buildin_engine/<platform>/` with full platform detection (Linux/Android/macOS/Windows × arm64/armv7/x86_64/riscv64)
+- Engine Settings screen: builds its UI dynamically from each engine's own `uci` handshake (options, types, defaults, min/max) — nothing hardcoded
+- Per-engine option values autosave/autoload, and are pruned automatically if an engine's executable disappears
+- Default engine selection
+- `/sendraw` — sends a raw line straight to the engine's stdin, returns whatever it sends back completely unmodified
+- `/s` rebuilt into a real global overlay (was a dead flag with no effect before) — opens from anywhere except mid-game in PvE/EvE, returns you to exactly where you were
+- Disconnect handling: spawn failure, handshake timeout, mid-session crash/quit — all detected and reported, with automatic reconnect on next use
+
+### Fixed:
+- Pre-existing bug in `chess_types.hpp`: `//*` instead of `/*` was breaking the license comment block and silently turning the next line into live code
+
+
 ## [0.3.1] - 2026-09-25
 ### Added
 - **`/theme showcoordinates <true|false>`** — the Show Coordinates toggle

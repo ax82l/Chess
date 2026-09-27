@@ -138,8 +138,8 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
             ctx.menu.themePreview.reset(); // fresh mate-in-1 demo each time Theme opens
             break;
         case MainMenuItem::Settings:
-            ctx.menu.subScreen = MenuSubScreen::Settings;
-            ctx.menu.settingsList.index = 0;
+            router.tryHandle("/s", ctx, outcome);
+            ctx.statusMessage = outcome.message;
             break;
         case MainMenuItem::Help:
             ctx.menu.subScreen = MenuSubScreen::Help;
@@ -449,13 +449,152 @@ void handleThemeFieldEdit(AppContext& ctx) {
     saveSettings(ctx.settings); // Settings/Theme autosave on every change — no manual "Save" step
 }
 
-// --- Engine Settings screen (placeholder — see app_state.hpp/Settings) ---
+// --- Engine Settings overlay ---
+// Two panes: the discovered-engine list, and (once one is opened) that
+// engine's UCI options. Both share one Escape/Up/Down pattern; Enter's
+// meaning depends on which row and pane, handled by row index below.
+void handleEngineOptionValueEdit(AppContext& ctx, EngineInfo& engine, const UciOptionSpec& spec) {
+    ctx.menu.themeEditingField = true; // reuse the same "block redraw, prompt inline" flag
+    ui::BoardHighlights noHighlights; Board dummy;
+    ui::renderFrame(ctx, dummy, noHighlights);
+    std::cout << " " << spec.name;
+    if (spec.type == UciOptionType::Spin) std::cout << " (" << spec.min << ".." << spec.max << ")";
+    if (spec.type == UciOptionType::Combo && !spec.comboVars.empty()) {
+        std::cout << " (one of:";
+        for (const auto& v : spec.comboVars) std::cout << " " << v;
+        std::cout << ")";
+    }
+    std::cout << ": " << std::flush;
+
+    input::LineInput line = input::readLine();
+    ctx.menu.themeEditingField = false;
+    if (line.cancelled || line.text.empty()) return;
+
+    if (spec.type == UciOptionType::Spin) {
+        try {
+            long v = std::stol(line.text);
+            if (spec.max > spec.min) v = std::clamp(v, spec.min, spec.max);
+            ctx.engineManager.setOptionValue(engine.id, spec.name, std::to_string(v));
+        } catch (...) { ctx.statusMessage = "Not a number."; return; }
+    } else if (spec.type == UciOptionType::Combo) {
+        if (!spec.comboVars.empty() &&
+            std::find(spec.comboVars.begin(), spec.comboVars.end(), line.text) == spec.comboVars.end()) {
+            ctx.statusMessage = "Not one of this option's allowed values.";
+            return;
+        }
+        ctx.engineManager.setOptionValue(engine.id, spec.name, line.text);
+    } else {
+        ctx.engineManager.setOptionValue(engine.id, spec.name, line.text);
+    }
+
+    if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == engine.id && ctx.activeEngineSession->alive()) {
+        auto values = ctx.engineManager.optionValuesFor(engine.id);
+        ctx.activeEngineSession->setOption(spec.name, values[spec.name]);
+    }
+    ctx.statusMessage = spec.name + " updated.";
+}
+
 void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
-    if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
-    if (kp.key == Key::Up)   { ctx.menu.settingsList.move(-1, 1); return; }
-    if (kp.key == Key::Down) { ctx.menu.settingsList.move(1, 1); return; }
+    auto& ui_ = ctx.engineSettingsUi;
+
+    if (ui_.pane == EngineSettingsPane::EngineList) {
+        int rowCount = static_cast<int>(ctx.engineManager.engines().size()) + 2; // + Rescan + Exit
+        if (kp.key == Key::Escape) { ctx.settingsOpen = false; return; }
+        if (kp.key == Key::Up)   { ui_.engineList.move(-1, rowCount); return; }
+        if (kp.key == Key::Down) { ui_.engineList.move(1, rowCount); return; }
+        if (kp.key != Key::Enter) return;
+
+        const auto& engines = ctx.engineManager.engines();
+        int idx = ui_.engineList.index;
+        if (idx < static_cast<int>(engines.size())) {
+            std::string id = engines[idx].id;
+            std::string error;
+            if (!ctx.engineManager.queryOptions(id, error)) { ctx.statusMessage = error; return; }
+            ui_.openEngineId = id;
+            ui_.pane = EngineSettingsPane::OptionList;
+            ui_.optionList.index = 0;
+        } else if (idx == static_cast<int>(engines.size())) {
+            ctx.engineManager.rescan();
+            ui_.engineList.index = 0;
+            ctx.statusMessage = "Rescanned engines folder.";
+        } else {
+            ctx.settingsOpen = false;
+        }
+        return;
+    }
+
+    // pane == OptionList
+    EngineInfo* engine = ctx.engineManager.find(ui_.openEngineId);
+    if (!engine) { ui_.pane = EngineSettingsPane::EngineList; return; }
+    int rowCount = static_cast<int>(engine->options.size()) + 2; // + Set default + Back
+
+    if (kp.key == Key::Escape) { ui_.pane = EngineSettingsPane::EngineList; return; }
+    if (kp.key == Key::Up)   { ui_.optionList.move(-1, rowCount); return; }
+    if (kp.key == Key::Down) { ui_.optionList.move(1, rowCount); return; }
+
+    int idx = ui_.optionList.index;
+    if (idx < static_cast<int>(engine->options.size())) {
+        const UciOptionSpec& spec = engine->options[idx];
+        auto values = ctx.engineManager.optionValuesFor(engine->id);
+        std::string current = values.count(spec.name) ? values[spec.name] : spec.defaultValue;
+
+        if (kp.key == Key::Left || kp.key == Key::Right) {
+            int dir = (kp.key == Key::Right) ? 1 : -1;
+            if (spec.type == UciOptionType::Spin) {
+                long v = 0;
+                try { v = std::stol(current); } catch (...) { v = 0; }
+                v += dir;
+                if (spec.max > spec.min) v = std::clamp(v, spec.min, spec.max);
+                ctx.engineManager.setOptionValue(engine->id, spec.name, std::to_string(v));
+            } else if (spec.type == UciOptionType::Combo && !spec.comboVars.empty()) {
+                auto it = std::find(spec.comboVars.begin(), spec.comboVars.end(), current);
+                size_t pos = (it == spec.comboVars.end()) ? 0 : static_cast<size_t>(it - spec.comboVars.begin());
+                size_t n = spec.comboVars.size();
+                pos = (pos + n + static_cast<size_t>(dir)) % n;
+                ctx.engineManager.setOptionValue(engine->id, spec.name, spec.comboVars[pos]);
+            } else {
+                return;
+            }
+            if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == engine->id && ctx.activeEngineSession->alive()) {
+                auto updated = ctx.engineManager.optionValuesFor(engine->id);
+                ctx.activeEngineSession->setOption(spec.name, updated[spec.name]);
+            }
+            return;
+        }
+
+        if (kp.key != Key::Enter) return;
+        switch (spec.type) {
+            case UciOptionType::Check: {
+                std::string next = (current == "true") ? "false" : "true";
+                ctx.engineManager.setOptionValue(engine->id, spec.name, next);
+                if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == engine->id && ctx.activeEngineSession->alive())
+                    ctx.activeEngineSession->setOption(spec.name, next);
+                break;
+            }
+            case UciOptionType::Button:
+                if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == engine->id && ctx.activeEngineSession->alive()) {
+                    ctx.activeEngineSession->setOption(spec.name, "");
+                    ctx.statusMessage = spec.name + " sent.";
+                } else {
+                    ctx.statusMessage = "Buttons only take effect while this engine has an active session (e.g. after /sendraw).";
+                }
+                break;
+            case UciOptionType::Spin:
+            case UciOptionType::Combo:
+            case UciOptionType::String:
+                handleEngineOptionValueEdit(ctx, *engine, spec);
+                break;
+        }
+        return;
+    }
+
     if (kp.key != Key::Enter) return;
-    ctx.menu.subScreen = MenuSubScreen::None; // only "Exit" lives here for now
+    if (idx == static_cast<int>(engine->options.size())) {
+        ctx.engineManager.setDefaultEngineId(engine->id);
+        ctx.statusMessage = engine->displayName + " set as the default engine.";
+    } else {
+        ui_.pane = EngineSettingsPane::EngineList;
+    }
 }
 
 // --- Game Rules screen ---
@@ -808,10 +947,11 @@ void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     AppContext ctx;
     CommandRouter router;
     loadSettings(ctx.settings); // silently keeps defaults if no file exists yet
+    ctx.engineManager.init(argc > 0 ? argv[0] : "");
 
     {
     ScreenGuard screenGuard;
@@ -906,11 +1046,13 @@ int main() {
         if (kp.key == Key::OpenCommandLine) { ctx.chatOpen = true; continue; }
         if (kp.key == Key::CtrlC) {
             if (ctx.selectedSquare.has_value()) ctx.selectedSquare.reset();
+            else if (ctx.settingsOpen) ctx.settingsOpen = false;
             else if (ctx.gameMenu.focused) ctx.gameMenu.focused = false;
             else if (ctx.editorPalette.focused) ctx.editorPalette.focused = false;
             else if (ctx.menu.subScreen != MenuSubScreen::None) ctx.menu.subScreen = MenuSubScreen::None;
             continue;
         }
+        if (ctx.settingsOpen) { handleSettingsKey(ctx, kp); continue; }
 
         if (ctx.state == AppState::MainMenu) {
             switch (ctx.menu.subScreen) {
@@ -923,7 +1065,6 @@ int main() {
                         handleThemeKey(ctx, kp);
                     }
                     break;
-                case MenuSubScreen::Settings:   handleSettingsKey(ctx, kp); break;
                 case MenuSubScreen::GameRules:  handleGameRulesKey(ctx, kp); break;
                 case MenuSubScreen::Help:       handleTextPageKey(ctx, kp, content::helpLines().size()); break;
                 case MenuSubScreen::About:      handleTextPageKey(ctx, kp, content::aboutLines().size()); break;

@@ -240,14 +240,77 @@ namespace {
     }
 
     void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
-        std::vector<std::string> labels = {"Exit"};
-        out << " Engine Settings\n\n";
-        out << " (placeholder — engine options will live here once engine\n";
-        out << "  import exists. Theme/appearance settings now autosave and\n";
-        out << "  live under the Theme screen.)\n\n";
-        for (size_t i = 0; i < labels.size(); i++) {
-            bool selected = (static_cast<int>(i) == ctx.menu.settingsList.index);
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+        const auto& ui_ = ctx.engineSettingsUi;
+        if (ui_.pane == EngineSettingsPane::EngineList) {
+            out << " Engine Settings\n\n";
+            const auto& engines = ctx.engineManager.engines();
+            if (engines.empty()) {
+                out << " No engines found.\n";
+                out << " Drop UCI engine executables into:\n";
+                out << "   " << ctx.engineManager.enginesFolderPath() << "\n\n";
+            }
+            int row = 0;
+            for (const auto& e : engines) {
+                bool selected = (row == ui_.engineList.index);
+                std::string label = (e.queried ? e.displayName : e.id);
+                if (e.builtin) label += " [built-in]";
+                if (e.id == ctx.engineManager.defaultEngineId()) label += " (default)";
+                if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == e.id
+                    && !ctx.activeEngineSession->alive()) {
+                    label += "  — disconnected";
+                }
+                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                row++;
+            }
+            bool onRescan = (row == ui_.engineList.index);
+            out << (onRescan ? "  > " : "    ") << (onRescan ? BOLD : "") << "Rescan engines folder" << (onRescan ? RESET : "") << "\n";
+            row++;
+            bool onExit = (row == ui_.engineList.index);
+            out << (onExit ? "  > " : "    ") << (onExit ? BOLD : "") << "Exit" << (onExit ? RESET : "") << "\n";
+        } else {
+            const EngineInfo* engine = nullptr;
+            for (const auto& e : ctx.engineManager.engines()) if (e.id == ui_.openEngineId) { engine = &e; break; }
+            if (!engine) { out << " Engine Settings\n\n (engine no longer available)\n"; return; }
+
+            out << " " << engine->displayName;
+            if (!engine->author.empty()) out << "  —  " << engine->author;
+            out << "\n\n";
+            if (engine->options.empty()) {
+                out << " This engine advertises no configurable UCI options.\n\n";
+            }
+            auto values = ctx.engineManager.optionValuesFor(engine->id);
+            int row = 0;
+            for (const auto& spec : engine->options) {
+                bool selected = (row == ui_.optionList.index);
+                std::string value = values.count(spec.name) ? values.at(spec.name) : spec.defaultValue;
+                std::string label;
+                switch (spec.type) {
+                    case UciOptionType::Check:
+                        label = spec.name + ": " + colorizeState(value == "true");
+                        break;
+                    case UciOptionType::Spin:
+                        label = spec.name + ": " + value + "  (" + std::to_string(spec.min) + ".." + std::to_string(spec.max) + ")";
+                        break;
+                    case UciOptionType::Combo:
+                        label = spec.name + ": " + value + "  (Left/Right to cycle)";
+                        break;
+                    case UciOptionType::Button:
+                        label = spec.name + "  (Enter to trigger)";
+                        break;
+                    case UciOptionType::String:
+                        label = spec.name + ": " + value;
+                        break;
+                }
+                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                row++;
+            }
+            bool onDefault = (row == ui_.optionList.index);
+            std::string defLabel = (engine->id == ctx.engineManager.defaultEngineId())
+                ? "Default engine (this one)" : "Set as default engine";
+            out << (onDefault ? "  > " : "    ") << (onDefault ? BOLD : "") << defLabel << (onDefault ? RESET : "") << "\n";
+            row++;
+            bool onBack = (row == ui_.optionList.index);
+            out << (onBack ? "  > " : "    ") << (onBack ? BOLD : "") << "Back" << (onBack ? RESET : "") << "\n";
         }
     }
 
@@ -381,12 +444,14 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
 
     if (ctx.confirm.active()) {
         renderConfirm(ctx, out);
+    } else if (ctx.settingsOpen) {
+        renderSettingsScreen(ctx, out);
+        if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
     } else if (ctx.state == AppState::MainMenu) {
         switch (ctx.menu.subScreen) {
             case MenuSubScreen::None:       renderMainMenuRoot(ctx, out); break;
             case MenuSubScreen::ModeSelect: renderModeSelect(ctx, out); break;
             case MenuSubScreen::Theme:      renderThemeScreen(ctx, out); break;
-            case MenuSubScreen::Settings:   renderSettingsScreen(ctx, out); break;
             case MenuSubScreen::GameRules:  renderGameRulesScreen(ctx, out); break;
             case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
             case MenuSubScreen::About:      renderTextPage(ctx, content::aboutLines(), out); break;
