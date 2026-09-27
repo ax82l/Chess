@@ -38,13 +38,10 @@ namespace {
         return w == "name" || w == "type" || w == "default" || w == "min" || w == "max" || w == "var";
     }
 
-    // Parses one "option name X type Y default Z min A max B [var C ...]"
-    // line into a spec. Every field is engine-provided text; this app
-    // never invents names, bounds, or defaults, it only lays them out.
     UciOptionSpec parseOptionLine(const std::string& line) {
         UciOptionSpec spec;
         std::vector<std::string> words = splitWords(line);
-        size_t i = 1; // skip the leading "option" token
+        size_t i = 1;
         while (i < words.size()) {
             std::string keyword = words[i++];
             std::string value;
@@ -74,7 +71,6 @@ namespace {
         return spec;
     }
 
-    // "id name Stockfish 17" / "id author the Stockfish developers"
     bool parseIdLine(const std::string& line, std::string& outName, std::string& outAuthor) {
         std::vector<std::string> words = splitWords(line);
         if (words.size() < 2 || words[0] != "id") return false;
@@ -116,7 +112,7 @@ bool UciEngine::connect(int handshakeTimeoutMs) {
                 lastError_ = "Engine process exited during the 'uci' handshake.";
                 return false;
             }
-            continue; // spurious wakeup with nothing yet; keep waiting out the deadline
+            continue;
         }
         const std::string& l = *line;
         if (l == "uciok") break;
@@ -178,54 +174,54 @@ void UciEngine::parseInfoLine(const std::string& line) {
     }
 }
 
-EngineResult UciEngine::search(const SearchLimits& limits) {
-    EngineResult result;
-    if (status_ != EngineSessionStatus::Ready) return result;
-    status_ = EngineSessionStatus::Searching;
+void UciEngine::startSearch(const SearchLimits& limits) {
+    if (status_ != EngineSessionStatus::Ready) return;
     liveInfo_ = EngineLiveInfo{};
-
     sendLine("position fen " + positionFen_);
 
     std::ostringstream go;
     go << "go";
     if (limits.depth > 0) go << " depth " << limits.depth;
     if (limits.nodes > 0) go << " nodes " << limits.nodes;
-    // No explicit limit given: fall back to a fixed thinking time rather
-    // than letting a UCI engine search forever, since this app never
-    // supports truly unlimited time/depth.
-    if (limits.depth <= 0 && limits.nodes <= 0) {
-        int ms = limits.movetimeMs > 0 ? limits.movetimeMs : 1000;
-        go << " movetime " << ms;
-    } else if (limits.movetimeMs > 0) {
-        go << " movetime " << limits.movetimeMs;
-    }
+    if (limits.movetimeMs > 0) go << " movetime " << limits.movetimeMs;
+    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " depth 15";
     sendLine(go.str());
+    status_ = EngineSessionStatus::Searching;
+}
 
+std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
+    if (status_ != EngineSessionStatus::Searching) return std::nullopt;
     for (;;) {
-        auto line = proc_.readLine(-1);
+        auto line = proc_.readLine(timeoutMs);
         if (!line) {
-            if (proc_.hasExited()) { status_ = EngineSessionStatus::Disconnected; lastError_ = "Engine exited mid-search."; }
-            break;
+            if (proc_.hasExited()) {
+                status_ = EngineSessionStatus::Disconnected;
+                lastError_ = "Engine exited mid-search.";
+                return EngineResult{};
+            }
+            return std::nullopt;
         }
-        if (line->rfind("info ", 0) == 0) {
-            parseInfoLine(*line);
-            continue;
-        }
+        if (line->rfind("info ", 0) == 0) { parseInfoLine(*line); timeoutMs = 0; continue; }
         if (line->rfind("bestmove", 0) == 0) {
+            EngineResult result;
             std::vector<std::string> words = splitWords(*line);
             if (words.size() >= 2) result.bestMoveUci = words[1];
-            break;
+            result.scoreCp = liveInfo_.scoreCp;
+            result.scoreMate = liveInfo_.scoreMate;
+            result.depthReached = liveInfo_.depth;
+            status_ = EngineSessionStatus::Ready;
+            return result;
         }
-        // Anything else during a search we triggered ourselves (id/option
-        // spam some engines re-send, blank lines, ...) is simply ignored
-        // here — this path is for search(), not the raw console.
+        timeoutMs = 0;
     }
+}
 
-    result.scoreCp = liveInfo_.scoreCp;
-    result.scoreMate = liveInfo_.scoreMate;
-    result.depthReached = liveInfo_.depth;
-    if (status_ == EngineSessionStatus::Searching) status_ = EngineSessionStatus::Ready;
-    return result;
+EngineResult UciEngine::search(const SearchLimits& limits) {
+    startSearch(limits);
+    for (;;) {
+        auto result = pollSearch(-1);
+        if (result) return *result;
+    }
 }
 
 std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, int windowMs) {
@@ -233,7 +229,7 @@ std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, i
     if (!sendLine(line)) return collected;
     for (;;) {
         auto reply = proc_.readLine(windowMs);
-        if (!reply) break; // quiet for windowMs: the engine is done replying for now
+        if (!reply) break;
         collected.push_back(*reply);
     }
     return collected;
@@ -256,4 +252,4 @@ bool UciEngine::alive() {
     return true;
 }
 
-} // namespace chess
+}

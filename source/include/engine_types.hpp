@@ -17,17 +17,12 @@
 * You should have received a copy of the GNU General Public License
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
-// Plain data shared between EngineManager (discovery/persistence) and
-// UciEngine (the live process) — kept dependency-free on purpose so either
-// side can be included without pulling the other one in.
 #pragma once
 #include <string>
 #include <vector>
 
 namespace chess {
 
-// Mirrors the five option kinds a UCI "option name ... type ..." line can
-// declare. Button options carry no value; everything else does.
 enum class UciOptionType { Check, Spin, Combo, Button, String };
 
 inline std::string uciOptionTypeName(UciOptionType t) {
@@ -41,31 +36,24 @@ inline std::string uciOptionTypeName(UciOptionType t) {
     return "string";
 }
 
-// One option an engine advertised during its "uci" handshake. Name and
-// default come straight from the engine — this app never invents or
-// renames anything, it only lays the values out and lets the user change
-// them (per the design: we build the UI from what `uci` reports).
 struct UciOptionSpec {
     std::string name;
     UciOptionType type = UciOptionType::String;
     std::string defaultValue;
     long min = 0;
     long max = 0;
-    std::vector<std::string> comboVars; // only meaningful for Combo
+    std::vector<std::string> comboVars;
 };
 
-// One engine we know about, whether it's been queried yet or not.
 struct EngineInfo {
-    // Filesystem-stable key used everywhere persisted settings are keyed
-    // (never the full path, so relocating the binary doesn't orphan its
-    // saved options): the executable's filename, sanitized.
+
     std::string id;
-    std::string displayName;   // from "id name"; falls back to the filename until queried
-    std::string author;        // from "id author"
-    std::string path;          // full path to the executable
-    bool builtin = false;      // true for anything under buildin_engine/
-    bool queried = false;      // true once we've actually run `uci` on it
+    std::string displayName;
+    std::string author;
+    std::string path;
+    bool builtin = false;
+    bool queried = false;
     std::vector<UciOptionSpec> options;
 };
 
-} // namespace chess
+}

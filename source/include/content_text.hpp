@@ -17,10 +17,6 @@
 * You should have received a copy of the GNU General Public License
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
-// All the Help/About prose lives here, deliberately separate from the
-// rendering/navigation logic, so it's a one-file edit whenever the wording
-// needs to change. Each line should be short enough to fit the terminal
-// width (kept under ~60 characters) since these pages don't auto-wrap.
 #pragma once
 #include <string>
 #include <vector>
@@ -115,9 +111,10 @@ inline std::vector<std::string> aboutLines() {
         "",
         "A terminal-based chess platform, built from the ground",
         "up rather than wrapped around an existing engine: its",
-        "own legal move generator (checks, castling, en passant,",
-        "promotion, the fifty-move rule, checkmate/stalemate),",
-        "its own notation and move history, its own rendering.",
+        "own legal move generator (checks, castling — including",
+        "a custom king/rook arrangement, en passant, promotion,",
+        "the fifty-move rule, checkmate/stalemate), its own",
+        "notation and move history, its own rendering.",
         "",
         "DESIGN",
         "  Keyboard-first: a cursor-driven interface for browsing",
@@ -132,19 +129,52 @@ inline std::vector<std::string> aboutLines() {
         "  what you choose.",
         "",
         "WHAT YOU CAN DO",
-        "  Play a full game of chess (PvP), edit a position from",
-        "  scratch or via FEN, review a game move-by-move in",
-        "  Analysis, and customize the board's entire look with",
-        "  a live preview.",
+        "  Play PvP, or against a real imported UCI engine in",
+        "  PvE/EvE — drop any engine's executable into the",
+        "  engines folder and Engine Settings builds its options",
+        "  screen straight from what the engine itself reports.",
+        "  /sendraw talks to it directly for anything else.",
+        "  Edit a position from scratch or via FEN, review a",
+        "  game move-by-move in Analysis, and customize the",
+        "  board's entire look with a live preview.",
         "",
         "WHERE IT'S HEADED",
-        "  Importing real UCI engines (Stockfish and others) for",
-        "  play, live evaluation, and hints — the groundwork for",
-        "  that (Engine Settings, the mate-search tooling behind",
-        "  the Theme preview) is already being laid.",
+        "  Real time controls (bullet/rapid/custom) and a live",
+        "  engine-info panel, hints, engine-assisted Analysis,",
+        "  and a puzzle mode with its own difficulty rating.",
+        "",
+        "LICENSE",
+        "  This program is free software: you can redistribute it",
+        "  and/or modify it under the terms of the GNU General",
+        "  Public License as published by the Free Software",
+        "  Foundation, either version 3 of the License, or (at",
+        "  your option) any later version.",
+        "",
+        "  This program is distributed in the hope that it will",
+        "  be useful, but WITHOUT ANY WARRANTY; without even the",
+        "  implied warranty of MERCHANTABILITY or FITNESS FOR A",
+        "  PARTICULAR PURPOSE. See the GNU GPL for more details.",
+        "",
+        "  Copyright (C) 2026 ax82l",
+        "  Licensed under the GNU GPL v3.",
         "",
         "Built one version at a time.",
     };
 }
 
-} // namespace chess::content
+inline std::vector<std::string> licenseFallbackLines() {
+    return {
+        "Could not find license.txt next to the program.",
+        "",
+        "This program is free software: you can redistribute it",
+        "and/or modify it under the terms of the GNU General",
+        "Public License as published by the Free Software",
+        "Foundation, either version 3 of the License, or (at",
+        "your option) any later version. See:",
+        "https://www.gnu.org/licenses/gpl-3.0.txt",
+    };
+}
+
+std::vector<std::string> loadLicenseLines(const std::string& exeDir);
+
+}

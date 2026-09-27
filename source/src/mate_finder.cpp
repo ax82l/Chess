@@ -32,7 +32,7 @@ std::mt19937& rng() {
     return gen;
 }
 
-int randInt(int lo, int hi) { // inclusive
+int randInt(int lo, int hi) {
     std::uniform_int_distribution<int> d(lo, hi);
     return d(rng());
 }
@@ -57,10 +57,6 @@ std::string gridToFEN(const Grid& g, Color sideToMove) {
     return out.str();
 }
 
-// Every empty square the given piece type could have come from to land on
-// `dest` in one normal move, given the current occupancy (for sliding
-// pieces, only origins with a clear path count). Doesn't know about checks
-// or pins — that's left to Board::generateLegalMoves() to filter for real.
 std::vector<Square> candidateOrigins(PieceType type, Square dest, const Grid& occ) {
     std::vector<Square> result;
     int df = fileOf(dest), dr = rankOf(dest);
@@ -99,7 +95,7 @@ std::vector<Square> candidateOrigins(PieceType type, Square dest, const Grid& oc
     return result;
 }
 
-} // namespace
+}
 
 std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
     static const PieceType kAttackerTypes[] = {
@@ -110,7 +106,6 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
         Color loser = (randInt(0, 1) == 0) ? Color::WHITE : Color::BLACK;
         Color winner = opposite(loser);
 
-        // Loser king biased toward an edge, so it's already half-cornered.
         int lf, lr;
         switch (randInt(0, 3)) {
             case 0: lf = 0; lr = randInt(0, 7); break;
@@ -120,8 +115,6 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
         }
         Square loserKingSq = makeSquare(lf, lr);
 
-        // Winner king anywhere at least 2 squares away (kings can never be
-        // adjacent).
         Square winnerKingSq = NO_SQUARE;
         for (int tries = 0; tries < 200; tries++) {
             Square candidate = makeSquare(randInt(0, 7), randInt(0, 7));
@@ -136,10 +129,6 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
         grid[loserKingSq] = Piece{PieceType::KING, loser};
         grid[winnerKingSq] = Piece{PieceType::KING, winner};
 
-        // Sometimes box the loser's king in with 1-2 of its own pawns on
-        // empty, non-back-rank neighbor squares. Makes weaker attackers
-        // (bishop/knight) mate far more often; harmless either way since
-        // the real legality check below is what actually decides.
         if (randInt(0, 1) == 0) {
             std::vector<Square> neighbors;
             for (int df = -1; df <= 1; df++) {
@@ -163,7 +152,7 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
         std::vector<Square> destCandidates;
         for (int s = 0; s < 64; s++) if (grid[s].isEmpty()) destCandidates.push_back(s);
         std::shuffle(destCandidates.begin(), destCandidates.end(), rng());
-        if (destCandidates.size() > 24) destCandidates.resize(24); // keep each attempt bounded
+        if (destCandidates.size() > 24) destCandidates.resize(24);
 
         for (PieceType attackerType : types) {
             for (Square dest : destCandidates) {
@@ -173,10 +162,8 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
                 Board after;
                 if (!after.loadFEN(gridToFEN(afterGrid, loser))) continue;
                 if (!after.isInCheck(loser)) continue;
-                if (!after.generateLegalMoves().empty()) continue; // has an escape — not mate
+                if (!after.generateLegalMoves().empty()) continue;
 
-                // Checkmated position found. Now find a legal "before" —
-                // some square the attacker could have come from.
                 std::vector<Square> origins = candidateOrigins(attackerType, dest, afterGrid);
                 std::shuffle(origins.begin(), origins.end(), rng());
 
@@ -187,8 +174,8 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
 
                     Board before;
                     if (!before.loadFEN(gridToFEN(beforeGrid, winner))) continue;
-                    if (before.isInCheck(loser)) continue;  // would already be mate a ply early
-                    if (before.isInCheck(winner)) continue; // illegal (winner left in check)
+                    if (before.isInCheck(loser)) continue;
+                    if (before.isInCheck(winner)) continue;
 
                     std::vector<Move> legal = before.generateLegalMoves();
                     auto it = std::find_if(legal.begin(), legal.end(), [&](const Move& m) {
@@ -207,9 +194,9 @@ std::optional<MateIn1> generateRandomMateIn1(int maxAttempts) {
                 }
             }
         }
-        // No luck with this random skeleton — try another.
+
     }
     return std::nullopt;
 }
 
-} // namespace chess
+}

@@ -14,7 +14,6 @@ add_executable(chess_tui
     src/board.cpp
     src/notation.cpp
     src/terminal_ui.cpp
-    src/builtin_engine.cpp
     src/color_theme.cpp
     src/command.cpp
     src/terminal_input.cpp
@@ -25,6 +24,7 @@ add_executable(chess_tui
     src/process_pipe.cpp
     src/uci_engine.cpp
     src/engine_manager.cpp
+    src/content_text.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)

@@ -33,8 +33,8 @@ namespace chess {
 ChildProcess::~ChildProcess() { terminate(); }
 
 bool ChildProcess::start(const std::string& path) {
-    int inPipe[2];  // parent writes -> child's stdin
-    int outPipe[2]; // child's stdout -> parent reads
+    int inPipe[2];
+    int outPipe[2];
     if (pipe(inPipe) != 0 || pipe(outPipe) != 0) {
         lastError_ = "Couldn't create pipes.";
         return false;
@@ -49,9 +49,7 @@ bool ChildProcess::start(const std::string& path) {
     }
 
     if (pid == 0) {
-        // Child: wire the pipe ends onto stdin/stdout, close everything
-        // else, then exec the engine. If exec fails, exit immediately
-        // rather than continuing to run as a copy of this program.
+
         dup2(inPipe[0], STDIN_FILENO);
         dup2(outPipe[1], STDOUT_FILENO);
         close(inPipe[0]); close(inPipe[1]);
@@ -60,12 +58,11 @@ bool ChildProcess::start(const std::string& path) {
         _exit(127);
     }
 
-    // Parent
     close(inPipe[0]);
     close(outPipe[1]);
     stdinFd_ = inPipe[1];
     stdoutFd_ = outPipe[0];
-    // Non-blocking read side so readLine() can honor timeouts via poll().
+
     int flags = fcntl(stdoutFd_, F_GETFL, 0);
     fcntl(stdoutFd_, F_SETFL, flags | O_NONBLOCK);
 
@@ -112,16 +109,16 @@ std::optional<std::string> ChildProcess::readLine(int timeoutMs) {
             if (errno == EINTR) continue;
             return std::nullopt;
         }
-        if (rc == 0) return std::nullopt; // timeout, nothing new
+        if (rc == 0) return std::nullopt;
 
         ssize_t n = read(stdoutFd_, chunk.data(), chunk.size());
         if (n > 0) {
             readBuffer_.append(chunk.data(), static_cast<size_t>(n));
             if (auto line = takeBufferedLine()) return line;
-            continue; // got bytes but no full line yet; poll again
+            continue;
         }
         if (n == 0) {
-            // EOF: the child closed its stdout (usually because it exited).
+
             hasExited();
             if (!readBuffer_.empty()) {
                 std::string rest = readBuffer_;
@@ -130,7 +127,7 @@ std::optional<std::string> ChildProcess::readLine(int timeoutMs) {
             }
             return std::nullopt;
         }
-        if (errno == EAGAIN || errno == EWOULDBLOCK) continue; // poll said ready; retry
+        if (errno == EAGAIN || errno == EWOULDBLOCK) continue;
         if (errno == EINTR) continue;
         return std::nullopt;
     }
@@ -154,7 +151,7 @@ void ChildProcess::terminate() {
         return;
     }
     kill(pid_, SIGTERM);
-    for (int i = 0; i < 20; i++) { // ~200ms grace period
+    for (int i = 0; i < 20; i++) {
         if (hasExited()) break;
         struct timespec ts { 0, 10'000'000 };
         nanosleep(&ts, nullptr);
@@ -169,4 +166,4 @@ void ChildProcess::terminate() {
     if (stdoutFd_ >= 0) { close(stdoutFd_); stdoutFd_ = -1; }
 }
 
-} // namespace chess
+}

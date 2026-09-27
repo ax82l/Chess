@@ -17,9 +17,6 @@
 * You should have received a copy of the GNU General Public License
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
-// Basic shared types used across the whole engine: colors, piece kinds,
-// squares and a lightweight Piece struct. Kept dependency-free so every
-// other module (board, notation, engines, ui) can include it safely.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -43,19 +40,17 @@ struct Piece {
     bool isEmpty() const { return type == PieceType::NONE; }
 };
 
-// Squares are indexed 0..63, 0 = a1, 7 = h1, 56 = a8, 63 = h8 (little-endian rank-file).
 using Square = int;
 constexpr Square NO_SQUARE = -1;
 
-inline int fileOf(Square sq) { return sq % 8; }   // 0 = a, 7 = h
-inline int rankOf(Square sq) { return sq / 8; }   // 0 = rank 1, 7 = rank 8
+inline int fileOf(Square sq) { return sq % 8; }
+inline int rankOf(Square sq) { return sq / 8; }
 inline Square makeSquare(int file, int rank) { return rank * 8 + file; }
 
 inline bool onBoard(int file, int rank) {
     return file >= 0 && file < 8 && rank >= 0 && rank < 8;
 }
 
-// "e4" -> square index. Returns NO_SQUARE on bad input.
 inline Square squareFromString(const std::string& s) {
     if (s.size() != 2) return NO_SQUARE;
     int file = s[0] - 'a';
@@ -64,7 +59,6 @@ inline Square squareFromString(const std::string& s) {
     return makeSquare(file, rank);
 }
 
-// square index -> "e4"
 inline std::string squareToString(Square sq) {
     std::string s;
     s += static_cast<char>('a' + fileOf(sq));
@@ -95,4 +89,4 @@ inline PieceType charToPieceType(char c) {
     }
 }
 
-} // namespace chess
+}

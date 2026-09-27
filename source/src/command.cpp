@@ -66,12 +66,6 @@ namespace {
         return out.str();
     }
 
-    // Makes sure ctx.activeEngineSession is a live, ready connection to
-    // the default engine, (re)launching it if it's missing or has died.
-    // Used by /sendraw and (later) hints — everything that just wants
-    // "the engine" without caring whether one happened to be running
-    // already. Returns false with `error` set if there's no default
-    // engine configured or it couldn't be started.
     bool ensureActiveEngineSession(AppContext& ctx, std::string& error) {
         if (ctx.activeEngineSession && ctx.activeEngineSession->alive()) return true;
         ctx.activeEngineSession.reset();
@@ -99,8 +93,6 @@ namespace {
         return true;
     }
 
-    // Shared by /isan (analysis) — applies a sequence of SAN moves onto
-    // `board`, appending each to `history`. Stops at the first illegal move.
     CommandOutcome applyMoveSequence(Board& board, std::vector<HistoryEntry>& history,
                                       const std::vector<std::string>& tokens) {
         int applied = 0;
@@ -128,23 +120,19 @@ namespace {
 }
 
 CommandRouter::CommandRouter() {
-    // --- /n (new game / restart / save-and-start, depending on where you are) ---
+
     registerCommand({
         "new", {"n"},
         "/n",
         "Start (or restart) a game from the current editor position (standard position unless it's been edited and saved).",
         false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            // Starting fresh always retires whatever PvE/EvE engines were
-            // running for the previous game — startEngineGame() (main.cpp)
-            // assigns the new ones right after this returns.
+
             if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
             if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
             ctx.gameEngineWhite.reset();
             ctx.gameEngineBlack.reset();
-            // ctx.editorBoard is always the "template" for the next game: it
-            // defaults to the standard start position and only changes when
-            // the user edits and saves a position in the Editor.
+
             ctx.board = ctx.editorBoard;
             ctx.history.clear();
             ctx.redoStack.clear();
@@ -157,7 +145,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /r (resign) ---
     registerCommand({
         "resign", {"r"},
         "/r",
@@ -175,7 +162,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /d (draw offer — resolved by a bare y/n from the other side, handled in main.cpp) ---
     registerCommand({
         "draw", {"d"},
         "/d",
@@ -191,7 +177,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /fen (read-only: shows the FEN of whatever position is active) ---
     registerCommand({
         "fen", {},
         "/fen",
@@ -210,7 +195,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /e (menu: enter the editor by loading a FEN) ---
     registerCommand({
         "e", {"editor"},
         "/e <fen-string>",
@@ -226,7 +210,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /ifen (editor/analysis: import a new FEN while already there) ---
     registerCommand({
         "ifen", {"importfen"},
         "/ifen <fen-string>",
@@ -245,7 +228,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /san (in-game: show move history. in-analysis: show move history) ---
     registerCommand({
         "san", {},
         "/san",
@@ -263,7 +245,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /isan (analysis: import/play a sequence of SAN moves) ---
     registerCommand({
         "isan", {"importsan"},
         "/isan <move move ...>",
@@ -275,7 +256,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /gm (game rule) ---
     registerCommand({
         "gm", {},
         "/gm <rule> <value>",
@@ -287,7 +267,7 @@ CommandRouter::CommandRouter() {
             }
             std::string rule = toLower(args[0]);
             if (rule == "variant") {
-                return {false, "Variant selection (Chess960, King of the Hill, etc.) is coming in v0.3.0."};
+                return {false, "Variant selection (Chess960, King of the Hill, etc.) isn't implemented yet."};
             }
             bool value;
             if (rule == "show_legal_moves") {
@@ -309,7 +289,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /s (Engine Settings overlay) ---
     registerCommand({
         "settings", {"s"},
         "/s",
@@ -328,7 +307,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /sendraw (raw UCI passthrough to the default engine) ---
     registerCommand({
         "sendraw", {},
         "/sendraw <text...>",
@@ -354,7 +332,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /theme (squares, pieces, and piece shape) ---
     registerCommand({
         "theme", {},
         "/theme s|p|showcoordinates ...",
@@ -385,7 +362,6 @@ CommandRouter::CommandRouter() {
                 return {true, "Square colors updated."};
             }
 
-            // args[0] == "p"
             if (args.size() == 3 && toLower(args[1]) == "shape") {
                 std::string shape = toLower(args[2]);
                 if (shape == "normal") ctx.settings.theme.pieceShape = ui::PieceShape::Normal;
@@ -421,7 +397,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /exit ---
     registerCommand({
         "exit", {"quit"},
         "/exit",
@@ -449,7 +424,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /help ---
     registerCommand({
         "help", {"h", "?"},
         "/help",
@@ -468,7 +442,6 @@ CommandRouter::CommandRouter() {
         }
     });
 
-    // --- /a (enter Analysis) ---
     registerCommand({
         "a", {"analysis"},
         "/a",
@@ -541,4 +514,4 @@ std::vector<const CommandSpec*> CommandRouter::commandsFor(AppState state) const
     return result;
 }
 
-} // namespace chess
+}

@@ -33,8 +33,6 @@ std::string moveToSAN(const Board& board, const Move& move, const std::vector<Mo
     if (!isPawn) {
         san += pieceToChar(move.movedPiece);
 
-        // Disambiguation: if another legal move by the same piece type also
-        // lands on the same square, we need to specify file and/or rank.
         bool sameFile = false, sameRank = false, ambiguous = false;
         for (const Move& other : legalMoves) {
             if (other.to == move.to && other.movedPiece == move.movedPiece && other.from != move.from) {
@@ -46,10 +44,10 @@ std::string moveToSAN(const Board& board, const Move& move, const std::vector<Mo
         if (ambiguous) {
             if (!sameFile) san += static_cast<char>('a' + fileOf(move.from));
             else if (!sameRank) san += static_cast<char>('1' + rankOf(move.from));
-            else san += squareToString(move.from); // both clash, need full square
+            else san += squareToString(move.from);
         }
     } else if (move.isCapture()) {
-        san += static_cast<char>('a' + fileOf(move.from)); // pawn captures show origin file
+        san += static_cast<char>('a' + fileOf(move.from));
     }
 
     if (move.isCapture()) san += 'x';
@@ -68,14 +66,13 @@ std::string moveToSAN(const Board& board, const Move& move, const std::vector<Mo
 
 std::optional<Move> parseUserMove(const std::string& rawInput, const std::vector<Move>& legalMoves,
                                     const Board& board) {
-    // Strip whitespace and check/mate decorations the user might type.
+
     std::string input = rawInput;
     input.erase(std::remove_if(input.begin(), input.end(), ::isspace), input.end());
     while (!input.empty() && (input.back() == '+' || input.back() == '#')) input.pop_back();
 
     if (input.empty()) return std::nullopt;
 
-    // Castling
     std::string upper = input;
     std::transform(upper.begin(), upper.end(), upper.begin(), ::toupper);
     if (upper == "O-O" || upper == "0-0") {
@@ -87,8 +84,6 @@ std::optional<Move> parseUserMove(const std::string& rawInput, const std::vector
         return std::nullopt;
     }
 
-    // Also accept plain coordinate notation like "e2e4" or "e7e8q" as a
-    // convenient fallback alongside SAN.
     if ((input.size() == 4 || input.size() == 5) &&
         islower(static_cast<unsigned char>(input[0])) && isdigit(static_cast<unsigned char>(input[1])) &&
         islower(static_cast<unsigned char>(input[2])) && isdigit(static_cast<unsigned char>(input[3]))) {
@@ -101,13 +96,9 @@ std::optional<Move> parseUserMove(const std::string& rawInput, const std::vector
                 return m;
             }
         }
-        // fall through to SAN matching in case it looked like coords but wasn't
+
     }
 
-    // --- Full SAN matching ---
-    // Generate the SAN for every legal move and compare against user input.
-    // This is simple and robust: it reuses moveToSAN so both directions stay
-    // in sync, and tolerates the user typing "Nf3" vs "Ngf3" etc. loosely.
     for (const Move& m : legalMoves) {
         std::string san = moveToSAN(board, m, legalMoves);
         std::string sanNoCheck = san;
@@ -116,9 +107,6 @@ std::optional<Move> parseUserMove(const std::string& rawInput, const std::vector
         if (sanNoCheck == input) return m;
     }
 
-    // Loose fallback: strip an optional leading piece letter and "x", compare
-    // destination squares only when the piece type + destination uniquely match
-    // (handles input like "Nf3" typed without full disambiguation care).
     PieceType wantPiece = PieceType::PAWN;
     std::string rest = input;
     if (!rest.empty() && isupper(static_cast<unsigned char>(rest[0])) && rest[0] != 'O') {
@@ -160,4 +148,4 @@ void annotateCheckFlags(const Board& board, std::vector<Move>& legalMoves) {
     }
 }
 
-} // namespace chess
+}

@@ -152,11 +152,7 @@ namespace {
                     out << leftMark << ansiFg(dot) << "\u25CF" << ansiBg(bg) << rightMark;
                 } else {
                     RGB fg = (p.color == Color::WHITE) ? theme.whitePieceColor() : theme.blackPieceColor();
-                    // A legal destination that's occupied is a capture —
-                    // there's no empty square to put a dot on, so instead
-                    // bracket the piece itself in the same color as the
-                    // dots, unless the cursor/selection marks are already
-                    // claiming that spot (those take priority).
+
                     bool isCaptureTarget = !p.isEmpty() && isLegalDestination(sq, hl);
                     if (isCaptureTarget && !isCursor && !isSelected) {
                         RGB dot = theme.legalMoveDot();
@@ -205,14 +201,12 @@ namespace {
             else out << " " << gameModeLabel(m) << " ";
             out << "   ";
         }
-        out << "\n\n ";
+        out << "\n\n";
         std::vector<std::string> items = bottomBarItemsFor(ctx, ctx.menu.modeSelection);
         for (size_t i = 0; i < items.size(); i++) {
             bool selected = (ctx.menu.modeBarIndex == static_cast<int>(i));
-            out << (selected ? BOLD : "") << (selected ? "[" : " ") << items[i]
-                << (selected ? "]" : " ") << (selected ? RESET : "") << "   ";
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << items[i] << (selected ? RESET : "") << "\n";
         }
-        out << "\n";
     }
 
     void renderThemeScreen(const AppContext& ctx, std::ostringstream& out) {
@@ -366,6 +360,19 @@ namespace {
         }
     }
 
+    void renderAboutScreen(const AppContext& ctx, std::ostringstream& out) {
+        const auto& lines = content::aboutLines();
+        out << (ctx.menu.textAtExit ? BOLD : "") << " [ Exit ]" << (ctx.menu.textAtExit ? RESET : "") << "\n\n";
+        int maxScroll = std::max(0, static_cast<int>(lines.size()) - TEXT_PAGE_VIEWPORT);
+        int top = std::clamp(ctx.menu.textScrollTop, 0, maxScroll);
+        for (int i = 0; i < TEXT_PAGE_VIEWPORT; i++) {
+            int idx = top + i;
+            out << " " << (idx < static_cast<int>(lines.size()) ? lines[idx] : "") << "\n";
+        }
+        out << "\n" << (ctx.menu.aboutAtLicenseLink ? BOLD : "")
+            << " [ View Full License ]" << (ctx.menu.aboutAtLicenseLink ? RESET : "") << "\n";
+    }
+
     void renderConfirm(const AppContext& ctx, std::ostringstream& out) {
         out << "\n\n   " << ctx.confirm.prompt << "\n\n   ";
         out << (ctx.confirm.index == 0 ? BOLD : "") << (ctx.confirm.index == 0 ? "[Yes]" : " Yes ") << RESET << "   ";
@@ -480,9 +487,11 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
             case MenuSubScreen::Theme:      renderThemeScreen(ctx, out); break;
             case MenuSubScreen::GameRules:  renderGameRulesScreen(ctx, out); break;
             case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
-            case MenuSubScreen::About:      renderTextPage(ctx, content::aboutLines(), out); break;
+            case MenuSubScreen::About:      renderAboutScreen(ctx, out); break;
+            case MenuSubScreen::License:    renderTextPage(ctx, content::loadLicenseLines(ctx.engineManager.exeDirectory()), out); break;
         }
-        if (!ctx.statusMessage.empty() && ctx.menu.subScreen != MenuSubScreen::Help && ctx.menu.subScreen != MenuSubScreen::About) {
+        if (!ctx.statusMessage.empty() && ctx.menu.subScreen != MenuSubScreen::Help && ctx.menu.subScreen != MenuSubScreen::About
+            && ctx.menu.subScreen != MenuSubScreen::License) {
             out << " " << ctx.statusMessage << "\n";
         }
     } else if (ctx.state == AppState::InGame) {
@@ -497,4 +506,4 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
     std::cout << out.str() << std::flush;
 }
 
-} // namespace chess::ui
+}

@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <fstream>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -44,9 +45,6 @@ struct ScreenGuard {
     ~ScreenGuard() { ui::shutdownScreen(); }
 };
 
-// Applies a move to ctx.board, records it (with undo info) in ctx.history,
-// and clears the redo stack — playing any new move (as opposed to a Redo)
-// always forgets whatever future was undone.
 void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves) {
     std::string san = moveToSAN(ctx.board, move, legalMoves);
     Color mover = ctx.board.sideToMove();
@@ -73,19 +71,13 @@ std::string moveToUci(const Move& m) {
     return s;
 }
 
-// Called once per frame while a PvE/EvE game is ongoing. If it's an
-// engine's turn, blocks for that engine's search and plays whatever move
-// it returns; a human's turn (nullptr on that side) is a no-op. A
-// disconnect at any point during this ends the game the same way
-// resigning would, crediting the other side — it's the same outcome a
-// human dropping out mid-game would produce.
-void playEngineTurnIfNeeded(AppContext& ctx) {
+void pumpEngineTurn(AppContext& ctx) {
     if (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING) return;
     if (ctx.currentGameMode == GameMode::PvP) return;
 
     Color mover = ctx.board.sideToMove();
     UciEngine* engine = (mover == Color::WHITE) ? ctx.gameEngineWhite.get() : ctx.gameEngineBlack.get();
-    if (!engine) return; // this side is human-controlled
+    if (!engine) return;
 
     auto disconnect = [&](const std::string& reason) {
         ctx.result = (mover == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
@@ -93,24 +85,26 @@ void playEngineTurnIfNeeded(AppContext& ctx) {
         ctx.statusMessage = "Engine disconnected — game ended.";
     };
 
-    if (!engine->alive()) { disconnect("engine disconnected"); return; }
+    if (!engine->isSearching()) {
+        if (!engine->alive()) { disconnect("engine disconnected"); return; }
+        engine->setPosition(ctx.board.toFEN());
+        SearchLimits limits;
+        limits.depth = 15;
+        engine->startSearch(limits);
+        return;
+    }
 
-    engine->setPosition(ctx.board.toFEN());
-    SearchLimits limits;
-    limits.movetimeMs = 1000; // placeholder fixed think time until real time controls exist
-    EngineResult result = engine->search(limits);
-
+    auto polled = engine->pollSearch(30);
+    if (!polled) return;
     if (!engine->alive()) { disconnect("engine disconnected"); return; }
 
     std::vector<Move> legalMoves = ctx.board.generateLegalMoves();
     const Move* matched = nullptr;
     for (const Move& m : legalMoves) {
-        if (moveToUci(m) == result.bestMoveUci) { matched = &m; break; }
+        if (moveToUci(m) == polled->bestMoveUci) { matched = &m; break; }
     }
     if (!matched) {
-        // Defensive: a UCI-compliant engine shouldn't reach this, but an
-        // unplayable reply must not spin the game forever retrying it.
-        ctx.statusMessage = "Engine returned an unplayable move (" + result.bestMoveUci + ") — game paused.";
+        ctx.statusMessage = "Engine returned an unplayable move (" + polled->bestMoveUci + ") — game paused.";
         ctx.gameEngineWhite.reset();
         ctx.gameEngineBlack.reset();
         return;
@@ -149,9 +143,6 @@ std::string autoStatusLine(const AppContext& ctx, const Board& board, bool inChe
     return inCheck ? ("Check, " + side + " to move") : (side + " to move");
 }
 
-// Runs one typed line (command or SAN move) through the router, falling
-// back to move parsing. Used by the persistent command line (T) and the
-// editor's Import FEN box.
 std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::vector<Move>& legalMoves,
                               const std::string& typed) {
     CommandOutcome outcome;
@@ -168,7 +159,6 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
     return "";
 }
 
-// --- Main menu: root list ---
 void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     static constexpr MainMenuItem kItems[] = {
         MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Theme,
@@ -197,7 +187,7 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
             ctx.menu.subScreen = MenuSubScreen::Theme;
             ctx.menu.themeList.index = 0;
             ctx.menu.themeEditingField = false;
-            ctx.menu.themePreview.reset(); // fresh mate-in-1 demo each time Theme opens
+            ctx.menu.themePreview.reset();
             break;
         case MainMenuItem::Settings:
             router.tryHandle("/s", ctx, outcome);
@@ -220,9 +210,6 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
     }
 }
 
-// Launches one engine process for a PvE/EvE game: connects, then replays
-// every stored option value for it (same as /sendraw's session, but this
-// one belongs to the game itself and lives until the game ends).
 std::unique_ptr<UciEngine> launchEngineForGame(AppContext& ctx, const std::string& id, std::string& error) {
     if (id.empty()) { error = "No engine chosen."; return nullptr; }
     EngineInfo* found = ctx.engineManager.find(id);
@@ -238,11 +225,6 @@ std::unique_ptr<UciEngine> launchEngineForGame(AppContext& ctx, const std::strin
     return engine;
 }
 
-// Starts a PvE or EvE game: launches whichever engine(s) that mode needs,
-// then resets the board exactly like /n does. Leaves the New Game screen
-// untouched (with an error in statusMessage) if an engine wasn't chosen or
-// wouldn't start, so a broken engine never strands the person in a game
-// with nothing controlling one of the sides.
 void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode) {
     std::string error;
     std::unique_ptr<UciEngine> white, black;
@@ -262,7 +244,7 @@ void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode) {
         black = launchEngineForGame(ctx, ctx.eveBlackEngineId, error);
         if (!black) { ctx.statusMessage = error; return; }
     } else {
-        return; // PvP has its own path; this function is only for engine games
+        return;
     }
 
     CommandOutcome outcome;
@@ -275,9 +257,6 @@ void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode) {
     ctx.statusMessage = outcome.message;
 }
 
-// Opens the Engine Settings overlay in "pick an opponent" mode: Enter on
-// an engine row assigns it to `target` and closes the overlay, instead of
-// opening that engine's option list.
 void openEnginePicker(AppContext& ctx, EngineSettingsOverlay::PickTarget target) {
     ctx.engineManager.rescan();
     ctx.settingsOpen = true;
@@ -286,7 +265,6 @@ void openEnginePicker(AppContext& ctx, EngineSettingsOverlay::PickTarget target)
     ctx.engineSettingsUi.pickTarget = target;
 }
 
-// --- Main menu: New Game mode-select sub-screen ---
 void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
     CommandOutcome outcome;
@@ -318,10 +296,14 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
     if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
     items.push_back("Exit");
 
-    if (kp.key == Key::Up) { ctx.menu.modeBarIndex = -1; return; }
-    if (kp.key == Key::Left || kp.key == Key::Right) {
+    if (kp.key == Key::Up) {
+        if (ctx.menu.modeBarIndex <= 0) { ctx.menu.modeBarIndex = -1; return; }
+        ctx.menu.modeBarIndex--;
+        return;
+    }
+    if (kp.key == Key::Down) {
         int n = static_cast<int>(items.size());
-        ctx.menu.modeBarIndex = (kp.key == Key::Right) ? (ctx.menu.modeBarIndex + 1) % n : (ctx.menu.modeBarIndex + n - 1) % n;
+        ctx.menu.modeBarIndex = std::min(ctx.menu.modeBarIndex + 1, n - 1);
         return;
     }
     if (kp.key != Key::Enter) return;
@@ -340,9 +322,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         ctx.menu.subScreen = MenuSubScreen::GameRules;
         ctx.menu.gameRulesList.index = 0;
     } else if (item == "Edit board") {
-        // NOTE: no reset to the standard position here — ctx.editorBoard is
-        // the persistent "next game" template (see the /n command), so
-        // reopening the editor keeps whatever was last edited and saved.
+
         ctx.whiteAtBottom = true;
         ctx.editorPalette = EditorPalette{};
         ctx.state = AppState::InEditor;
@@ -365,9 +345,6 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
     }
 }
 
-// --- Theme screen ---
-// A ready-to-show demo frame: the position right before the mating move,
-// the position after, and what to highlight.
 struct ThemePreviewFrame {
     Board before;
     Board after;
@@ -377,11 +354,7 @@ struct ThemePreviewFrame {
 };
 
 ThemePreviewFrame generateOneThemePreviewFrame() {
-    // Try for a richer, mid-game-looking position first (self-play +
-    // verified mate-search); fall back to the fast bare-king skeleton
-    // generator if it doesn't find one in time. This runs on a background
-    // thread (see ThemePreviewProducer below), so taking a little while is
-    // fine — it never blocks the UI.
+
     PuzzleGenParams params;
     params.maxOurMoves = 2;
     params.timePerAttempt = std::chrono::milliseconds(20);
@@ -391,9 +364,7 @@ ThemePreviewFrame generateOneThemePreviewFrame() {
 
     ThemePreviewFrame frame;
     if (auto puzzle = generatePuzzle(params)) {
-        // Fast-forward to the position right before the final mating move,
-        // so what's shown is always the actual checkmate (with a
-        // guaranteed check to highlight) even if the line has more moves.
+
         Board before = puzzle->position;
         for (size_t i = 0; i + 1 < puzzle->line.size(); i++) {
             UndoInfo u;
@@ -412,7 +383,6 @@ ThemePreviewFrame generateOneThemePreviewFrame() {
         return frame;
     }
 
-    // Fallback: always succeeds, just less visually busy.
     while (true) {
         auto mate = generateRandomMateIn1();
         if (mate) {
@@ -423,17 +393,10 @@ ThemePreviewFrame generateOneThemePreviewFrame() {
             frame.checkedKingSquare = mate->after.kingSquare(mate->after.sideToMove());
             return frame;
         }
-        // generateRandomMateIn1() failing is vanishingly unlikely; loop
-        // rather than return a half-built frame.
+
     }
 }
 
-// Generates Theme-preview frames on a dedicated background thread, one
-// ahead of what's currently shown, so tickThemePreview() never blocks the
-// main loop (and therefore never makes cursor/menu input feel laggy) no
-// matter how long a given generation attempt takes. Lives for the whole
-// process (see the function-local static below) — idle and thread-safe to
-// leave sitting with a frame ready even while the Theme screen is closed.
 class ThemePreviewProducer {
 public:
     ThemePreviewProducer() {
@@ -448,14 +411,12 @@ public:
         if (worker_.joinable()) worker_.join();
     }
 
-    // Non-blocking: returns a frame if the worker has one ready, else
-    // nullopt (call again next tick — the worker is almost always ahead).
     std::optional<ThemePreviewFrame> tryTakeNext() {
         std::lock_guard<std::mutex> lock(mutex_);
         if (!ready_) return std::nullopt;
         ThemePreviewFrame frame = *ready_;
         ready_.reset();
-        cv_.notify_all(); // wake the worker to start on the next one
+        cv_.notify_all();
         return frame;
     }
 
@@ -481,17 +442,10 @@ private:
     bool stop_ = false;
 };
 
-// Advances the Theme screen's live mate-in-1 demo: pulls a fresh one from
-// the background producer the first time it's called after Theme opens,
-// then flips from "before" to "after" (with highlights) partway through
-// each cycle, then loops.
 void tickThemePreview(ThemePreviewState& state) {
     static ThemePreviewProducer producer;
     auto now = std::chrono::steady_clock::now();
 
-    // If the cycle just ended, drop back to "uninitialized" first, so the
-    // regeneration below runs in this SAME call — otherwise there'd be one
-    // visible frame of the fallback standard-position board every cycle.
     if (state.initialized && state.showingAfter) {
         long elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(now - state.phaseStart).count();
         if (elapsedMs >= ThemePreviewState::kCycleMs) state.initialized = false;
@@ -499,7 +453,7 @@ void tickThemePreview(ThemePreviewState& state) {
 
     if (!state.initialized) {
         auto frame = producer.tryTakeNext();
-        if (!frame) return; // not ready yet — the producer is almost always ahead; try again next tick
+        if (!frame) return;
         state.beforeBoard = frame->before;
         state.afterBoard = frame->after;
         state.moveFrom = frame->moveFrom;
@@ -525,25 +479,22 @@ void handleThemeKey(AppContext& ctx, const KeyPress& kp) {
 
     ui::Theme& theme = ctx.settings.theme;
     switch (ctx.menu.themeList.index) {
-        case 4: { // shape cycle
+        case 4: {
             theme.pieceShape = (theme.pieceShape == ui::PieceShape::Normal) ? ui::PieceShape::Letter
                               : (theme.pieceShape == ui::PieceShape::Letter) ? ui::PieceShape::Blindfold
                               : ui::PieceShape::Normal;
             saveSettings(ctx.settings);
             return;
         }
-        case 5: // show coordinates toggle
+        case 5:
             theme.showCoordinates = !theme.showCoordinates;
             saveSettings(ctx.settings);
             return;
-        case 6: ctx.menu.subScreen = MenuSubScreen::None; return; // Exit
-        default: break; // 0-3 handled by the caller (needs blocking text input)
+        case 6: ctx.menu.subScreen = MenuSubScreen::None; return;
+        default: break;
     }
 }
 
-// Handles Enter on a Theme color field (indices 0-3): prompts and reads a
-// hex value inline, then applies it (with the same boundary/validation
-// rules the /theme command uses).
 void handleThemeFieldEdit(AppContext& ctx) {
     static const char* fieldNames[] = {"Square (light)", "Square (dark)", "Piece (white)", "Piece (black)"};
     int idx = ctx.menu.themeList.index;
@@ -581,15 +532,11 @@ void handleThemeFieldEdit(AppContext& ctx) {
             break;
         }
     }
-    saveSettings(ctx.settings); // Settings/Theme autosave on every change — no manual "Save" step
+    saveSettings(ctx.settings);
 }
 
-// --- Engine Settings overlay ---
-// Two panes: the discovered-engine list, and (once one is opened) that
-// engine's UCI options. Both share one Escape/Up/Down pattern; Enter's
-// meaning depends on which row and pane, handled by row index below.
 void handleEngineOptionValueEdit(AppContext& ctx, EngineInfo& engine, const UciOptionSpec& spec) {
-    ctx.menu.themeEditingField = true; // reuse the same "block redraw, prompt inline" flag
+    ctx.menu.themeEditingField = true;
     ui::BoardHighlights noHighlights; Board dummy;
     ui::renderFrame(ctx, dummy, noHighlights);
     std::cout << " " << spec.name;
@@ -633,7 +580,7 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
     auto& ui_ = ctx.engineSettingsUi;
 
     if (ui_.pane == EngineSettingsPane::EngineList) {
-        int rowCount = static_cast<int>(ctx.engineManager.engines().size()) + 2; // + Rescan + Exit
+        int rowCount = static_cast<int>(ctx.engineManager.engines().size()) + 2;
         if (kp.key == Key::Escape) { ctx.settingsOpen = false; ui_.pickTarget = EngineSettingsOverlay::PickTarget::None; return; }
         if (kp.key == Key::Up)   { ui_.engineList.move(-1, rowCount); return; }
         if (kp.key == Key::Down) { ui_.engineList.move(1, rowCount); return; }
@@ -671,10 +618,9 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
         return;
     }
 
-    // pane == OptionList
     EngineInfo* engine = ctx.engineManager.find(ui_.openEngineId);
     if (!engine) { ui_.pane = EngineSettingsPane::EngineList; return; }
-    int rowCount = static_cast<int>(engine->options.size()) + 2; // + Set default + Back
+    int rowCount = static_cast<int>(engine->options.size()) + 2;
 
     if (kp.key == Key::Escape) { ui_.pane = EngineSettingsPane::EngineList; return; }
     if (kp.key == Key::Up)   { ui_.optionList.move(-1, rowCount); return; }
@@ -745,9 +691,6 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
     }
 }
 
-// --- Game Rules screen ---
-// Game rules are saved/loaded manually and ALWAYS manually — never
-// autosaved, and never auto-imported at startup (unlike Theme/Settings).
 void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::ModeSelect; return; }
     if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 6); return; }
@@ -767,7 +710,6 @@ void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
     }
 }
 
-// --- Help / About: shared scrollable-text handler ---
 void handleTextPageKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
     constexpr int viewport = 14;
     int maxScroll = std::max(0, static_cast<int>(lineCount) - viewport);
@@ -789,7 +731,56 @@ void handleTextPageKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
     }
 }
 
-// --- Confirm dialog (Yes/No) ---
+void handleAboutKey(AppContext& ctx, const KeyPress& kp) {
+    constexpr int viewport = 14;
+    int maxScroll = std::max(0, static_cast<int>(content::aboutLines().size()) - viewport);
+
+    if (kp.key == Key::Escape) {
+        ctx.menu.subScreen = MenuSubScreen::None;
+        ctx.menu.aboutAtLicenseLink = false;
+        return;
+    }
+    if (ctx.menu.textAtExit) {
+        if (kp.key == Key::Down) ctx.menu.textAtExit = false;
+        else if (kp.key == Key::Enter) { ctx.menu.subScreen = MenuSubScreen::None; ctx.menu.aboutAtLicenseLink = false; }
+        return;
+    }
+    if (ctx.menu.aboutAtLicenseLink) {
+        if (kp.key == Key::Up) ctx.menu.aboutAtLicenseLink = false;
+        else if (kp.key == Key::Enter) {
+            ctx.menu.subScreen = MenuSubScreen::License;
+            ctx.menu.textScrollTop = 0;
+            ctx.menu.textAtExit = false;
+        }
+        return;
+    }
+    if (kp.key == Key::Up) {
+        if (ctx.menu.textScrollTop <= 0) ctx.menu.textAtExit = true;
+        else ctx.menu.textScrollTop--;
+    } else if (kp.key == Key::Down) {
+        if (ctx.menu.textScrollTop >= maxScroll) ctx.menu.aboutAtLicenseLink = true;
+        else ctx.menu.textScrollTop++;
+    }
+}
+
+void handleLicenseKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
+    constexpr int viewport = 14;
+    int maxScroll = std::max(0, static_cast<int>(lineCount) - viewport);
+
+    if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::About; return; }
+    if (ctx.menu.textAtExit) {
+        if (kp.key == Key::Down) ctx.menu.textAtExit = false;
+        else if (kp.key == Key::Enter) ctx.menu.subScreen = MenuSubScreen::About;
+        return;
+    }
+    if (kp.key == Key::Up) {
+        if (ctx.menu.textScrollTop <= 0) ctx.menu.textAtExit = true;
+        else ctx.menu.textScrollTop--;
+    } else if (kp.key == Key::Down) {
+        ctx.menu.textScrollTop = std::min(ctx.menu.textScrollTop + 1, maxScroll);
+    }
+}
+
 void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
     bool resolve = false, yes = false;
     if (kp.key == Key::Up || kp.key == Key::Down || kp.key == Key::Left || kp.key == Key::Right) {
@@ -812,12 +803,6 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
     }
 }
 
-// --- In-game: piece cursor and the Resign/Draw/New game panel ---
-// Takes back the last move: restores the board via its stored UndoInfo and
-// moves the entry from history onto the redo stack. Also un-ends a just-
-// finished game (checkmate/stalemate/etc.) back to ONGOING, since taking
-// back the final move necessarily returns to a position with a legal reply
-// — the next frame's legality check confirms and corrects this either way.
 void undoLastMove(AppContext& ctx) {
     if (ctx.history.empty()) return;
     HistoryEntry entry = ctx.history.back();
@@ -829,10 +814,6 @@ void undoLastMove(AppContext& ctx) {
     ctx.selectedSquare.reset();
 }
 
-// Re-applies the most recently undone move. Deliberately does NOT go
-// through commitMove() (which would clear the redo stack we're popping
-// from) — this is the one case where playing a move must NOT forget the
-// rest of the redo stack above it.
 void redoLastMove(AppContext& ctx) {
     if (ctx.redoStack.empty()) return;
     HistoryEntry entry = ctx.redoStack.back();
@@ -845,7 +826,7 @@ void redoLastMove(AppContext& ctx) {
 
 void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, const std::vector<Move>& legalMoves) {
     bool gameOver = (ctx.result != GameResult::ONGOING);
-    if (gameOver) ctx.gameMenu.focused = true; // nothing left to do on the board itself
+    if (gameOver) ctx.gameMenu.focused = true;
 
     if (ctx.gameMenu.focused) {
         std::vector<std::string> labels = gameActionLabels(ctx);
@@ -916,7 +897,6 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
     else ctx.selectedSquare.reset();
 }
 
-// --- Editor: castling-rights toggle sub-screen ---
 void handleEditorCastlingKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.editorCastling.active = false; return; }
     if (kp.key == Key::Up)   { ctx.editorCastling.list.move(-1, 5); return; }
@@ -933,7 +913,6 @@ void handleEditorCastlingKey(AppContext& ctx, const KeyPress& kp) {
     }
 }
 
-// --- Editor: board cursor + piece palette ---
 void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (!ctx.editorPalette.focused) {
         if (kp.key == Key::Down && rankOf(ctx.cursorSquare) == 0) { ctx.editorPalette.focused = true; return; }
@@ -955,10 +934,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         }
 
         if (!ctx.editorPalette.armedPiece.has_value()) {
-            // Nothing armed yet: pick up whatever's on this square (if
-            // anything) straight off the board, so pieces can be moved
-            // from one square to another, not just placed fresh from the
-            // palette.
+
             Piece existing = ctx.editorBoard.pieceAt(ctx.cursorSquare);
             if (!existing.isEmpty()) {
                 ctx.editorPalette.armedPiece = existing;
@@ -967,10 +943,8 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             return;
         }
 
-        // Something is armed (from the palette or picked up off the board):
-        // try to place it here.
         Square source = ctx.editorPalette.armedFromBoardSquare.value_or(NO_SQUARE);
-        if (ctx.cursorSquare == source) { // placed back on itself: just cancel
+        if (ctx.cursorSquare == source) {
             ctx.editorPalette.armedPiece.reset();
             ctx.editorPalette.armedFromBoardSquare.reset();
             return;
@@ -992,14 +966,15 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         ctx.editorBoard.setPiece(ctx.cursorSquare, p);
         if (ctx.editorPalette.armedFromBoardSquare.has_value()) {
             ctx.editorBoard.setPiece(*ctx.editorPalette.armedFromBoardSquare, Piece{});
+
+            ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromBoardSquare.reset();
         }
-        ctx.editorPalette.armedPiece.reset();
-        ctx.editorPalette.armedFromBoardSquare.reset();
+
         ctx.statusMessage.clear();
         return;
     }
 
-    // Palette focused
     static const int rowWidth[3] = {6, 6, 6};
     if (kp.key == Key::Up) {
         if (ctx.editorPalette.row == 0) { ctx.editorPalette.focused = false; return; }
@@ -1032,7 +1007,6 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         return;
     }
 
-    // row == 2: Trash / ClearAll / ImportFEN / Save&Play / Castling / Exit
     CommandOutcome outcome;
     switch (col) {
         case 0:
@@ -1055,19 +1029,18 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             }
             break;
         }
-        case 3: // Save — persists the position (already live in ctx.editorBoard)
-                // and returns to the New Game menu without starting a game,
-                // so Game Rules or other settings can still be changed first.
+        case 3:
+
             ctx.state = AppState::MainMenu;
             ctx.menu.subScreen = MenuSubScreen::ModeSelect;
             ctx.editorPalette = EditorPalette{};
             ctx.statusMessage = "Position saved. Press Play when ready.";
             break;
-        case 4: // Castling rights
+        case 4:
             ctx.editorCastling.active = true;
             ctx.editorCastling.list.index = 0;
             break;
-        case 5: // Exit
+        case 5:
             router.tryHandle("/exit", ctx, outcome);
             ctx.statusMessage = outcome.message;
             ctx.editorPalette = EditorPalette{};
@@ -1075,7 +1048,6 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
     }
 }
 
-// --- Analysis: board cursor + the single-item Exit panel ---
 void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (ctx.analysisMenuFocused) {
         if (kp.key == Key::Left || kp.key == Key::Escape) { ctx.analysisMenuFocused = false; return; }
@@ -1093,12 +1065,12 @@ void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
     }
 }
 
-} // namespace
+}
 
 int main(int argc, char** argv) {
     AppContext ctx;
     CommandRouter router;
-    loadSettings(ctx.settings); // silently keeps defaults if no file exists yet
+    loadSettings(ctx.settings);
     ctx.engineManager.init(argc > 0 ? argv[0] : "");
 
     {
@@ -1118,7 +1090,7 @@ int main(int argc, char** argv) {
             ctx.whiteAtBottom = (ctx.board.sideToMove() == Color::WHITE);
         }
 
-        playEngineTurnIfNeeded(ctx);
+        pumpEngineTurn(ctx);
 
         if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
             legalMoves = ctx.board.generateLegalMoves();
@@ -1175,9 +1147,6 @@ int main(int argc, char** argv) {
         ui::renderFrame(ctx, activeBoard, highlights);
         ctx.statusMessage.clear();
 
-        // While the command line is open, read a whole line instead of a
-        // single key — but the screen behind it (board/menu/whatever) was
-        // just rendered normally above, so it stays visible underneath.
         if (ctx.chatOpen) {
             input::LineInput line = input::readLine();
             if (line.cancelled) { ctx.chatOpen = false; continue; }
@@ -1185,15 +1154,14 @@ int main(int argc, char** argv) {
             continue;
         }
 
-        // The Theme screen's live mate-in-1 demo needs to keep animating
-        // even with no key pressed, so it polls with a short timeout there;
-        // an EvE game needs the same thing so the second engine gets to
-        // move without waiting on a keypress that will never come (there's
-        // no human turn in EvE at all). Everywhere else we still block
-        // indefinitely (no busy-waiting).
-        bool eveTicking = (ctx.state == AppState::InGame && ctx.currentGameMode == GameMode::EvE
-                            && ctx.result == GameResult::ONGOING);
-        KeyPress kp = input::readKey((inThemeScreen || eveTicking) ? 120 : -1);
+        bool engineTurnActive = false;
+        if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP
+            && ctx.result == GameResult::ONGOING) {
+            Color mover = ctx.board.sideToMove();
+            engineTurnActive = (mover == Color::WHITE) ? (ctx.gameEngineWhite != nullptr)
+                                                        : (ctx.gameEngineBlack != nullptr);
+        }
+        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive) ? 30 : -1);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
 
@@ -1222,7 +1190,8 @@ int main(int argc, char** argv) {
                     break;
                 case MenuSubScreen::GameRules:  handleGameRulesKey(ctx, kp); break;
                 case MenuSubScreen::Help:       handleTextPageKey(ctx, kp, content::helpLines().size()); break;
-                case MenuSubScreen::About:      handleTextPageKey(ctx, kp, content::aboutLines().size()); break;
+                case MenuSubScreen::About:      handleAboutKey(ctx, kp); break;
+                case MenuSubScreen::License:    handleLicenseKey(ctx, kp, content::loadLicenseLines(ctx.engineManager.exeDirectory()).size()); break;
             }
             continue;
         }

@@ -56,9 +56,6 @@ namespace {
         return fallback;
     }
 
-    // Reads the whole file into a flat key=value map. Missing file (or
-    // unreadable) just yields an empty map — callers treat that as "nothing
-    // saved yet", not an error.
     KV readAll() {
         KV values;
         std::string path = settingsFilePath();
@@ -74,9 +71,6 @@ namespace {
         return values;
     }
 
-    // Overwrites the file with the full map. Whoever calls this must have
-    // first read the existing file and merged their own keys in, so the
-    // other section (Settings vs GameRules) is preserved untouched.
     bool writeAll(const KV& values) {
         std::string path = settingsFilePath();
         if (path.empty()) return false;
@@ -88,7 +82,7 @@ namespace {
 }
 
 bool saveSettings(const Settings& settings) {
-    KV values = readAll(); // preserve any already-saved game-rules keys
+    KV values = readAll();
     const ui::Theme& t = settings.theme;
     values["light_square"] = ui::rgbToHex(t.lightSquare);
     values["dark_square"] = ui::rgbToHex(t.darkSquare);
@@ -116,7 +110,7 @@ bool loadSettings(Settings& settings) {
 }
 
 bool saveGameRules(const GameRules& rules) {
-    KV values = readAll(); // preserve any already-saved settings keys
+    KV values = readAll();
     values["gm_show_legal_moves"] = boolToString(rules.showLegalMoves);
     values["gm_show_all_legal_moves"] = boolToString(rules.showAllLegalMoves);
     values["gm_fifty_move_rule"] = boolToString(rules.fiftyMoveRule);
@@ -165,7 +159,7 @@ bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
         }
         ++it;
     }
-    if (!changed) return true; // nothing to prune, no need to touch the file
+    if (!changed) return true;
     return writeAll(values);
 }
 
@@ -181,4 +175,4 @@ bool saveDefaultEngineId(const std::string& engineId) {
     return writeAll(values);
 }
 
-} // namespace chess
+}

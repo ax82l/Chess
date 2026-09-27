@@ -1,6 +1,22 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p3] 2026-09-27
+
+### Fixed:
+- **Custom castling bug**: king/rook in a non-standard arrangement (e.g. king b1 + rook c1) now castles both pieces correctly — the actual rook is located dynamically (Chess960-style) instead of assuming it's on the standard a/h file. Verified against both the custom case and standard castling, forward and undo.
+- **Editor "armed piece" bug**: a piece armed from the generator stays armed for repeated placement until a different piece is picked; a piece picked up from the board places only once.
+- **Interface freezing while an engine thinks**: `search()` rebuilt as non-blocking (`startSearch()` + `pollSearch()`), polled every ~30–150ms — the whole UI (cursor, menus, command line) stays responsive during a search instead of hanging for however long it takes.
+- **Display corruption (disappearing/overlapping lines)**: an interim per-line diffing renderer assumed one logical line = one terminal row, which broke on any line wider than the terminal (causing soft-wrap and misaligned row positions). Reverted to a full clear + single buffered rewrite every frame, letting the terminal handle wrapping/scrolling itself.
+- Engine "thinking" time changed from a hardcoded 1000ms cap to depth 15 — not an artificial restriction, just a placeholder until real time controls exist.
+
+### Changed:
+- New Game screen: action items (Play, Game rules, Edit board, ...) now laid out vertically; only the PvP/PvE/EvE row stays horizontal
+- About screen: rewritten to reflect current (0.4.0) capabilities accurately, with a real "View Full License" button that loads and displays `license.txt` from disk in full
+- Version bumped to 0.4.0 in one place (`version.hpp`), propagates automatically everywhere it's displayed
+- **All comments removed from every source file** (license header + `// filename.xxx` line kept), via a string/char-literal-aware stripper — verified it didn't break anything (full regression pass after)
+- Removed dead code: `builtin_engine.hpp/.cpp` (an old placeholder random-move engine, fully superseded by the real UCI engine system and unused anywhere)
+
 ## [0.4.0.p2] 2026-09-26
 
 ### Added:
@@ -24,7 +40,6 @@
 
 ### Fixed:
 - Pre-existing bug in `chess_types.hpp`: `//*` instead of `/*` was breaking the license comment block and silently turning the next line into live code
-
 
 ## [0.3.1] - 2026-09-25
 ### Added

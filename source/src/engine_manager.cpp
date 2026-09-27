@@ -53,8 +53,6 @@ namespace {
         if (!pathExists(path)) mkdir(path.c_str(), 0755);
     }
 
-    // Turns an executable's filename into a stable identifier: settings
-    // stay attached to "stockfish17" even if the surrounding path moves.
     std::string sanitizeId(const std::string& filename) {
         std::string id;
         id.reserve(filename.size());
@@ -65,9 +63,6 @@ namespace {
         return id.empty() ? std::string("engine") : id;
     }
 
-    // Resolves the directory the running binary actually lives in, so
-    // engines/ and buildin_engine/ are always found relative to the app
-    // itself rather than the shell's current directory.
     std::string executableDirectory(const std::string& argv0) {
         char buf[PATH_MAX];
 #if defined(__linux__)
@@ -89,9 +84,7 @@ namespace {
             }
         }
 #endif
-        // Fallback: resolve argv[0] itself (works for "./chess_tui" and
-        // absolute invocations; a bare "chess_tui" found via $PATH is the
-        // one case this can't recover, same as any other portable app).
+
         char resolved[PATH_MAX];
         if (realpath(argv0.c_str(), resolved)) {
             std::string full(resolved);
@@ -132,6 +125,7 @@ std::string EngineManager::detectPlatformFolderName() {
 
 void EngineManager::init(const std::string& executableArgv0) {
     std::string dir = executableDirectory(executableArgv0);
+    exeDir_ = dir;
     enginesFolder_ = dir + "/engines";
     builtinFolder_ = dir + "/buildin_engine/" + detectPlatformFolderName();
     ensureDirectory(dir + "/engines");
@@ -151,12 +145,10 @@ void EngineManager::scanFolder(const std::string& folder, bool builtin) {
 
         EngineInfo info;
         info.id = sanitizeId(name);
-        info.displayName = name; // replaced with the real "id name" once queried
+        info.displayName = name;
         info.path = fullPath;
         info.builtin = builtin;
 
-        // Keep a previously-queried option list around across rescans
-        // instead of forgetting it (and forcing a relaunch) every time.
         if (EngineInfo* existing = find(info.id)) {
             if (existing->queried) {
                 info.queried = true;
@@ -181,8 +173,7 @@ void EngineManager::rescan() {
     pruneEngineOptions(present);
 
     if (!defaultEngineId_.empty() && !find(defaultEngineId_)) {
-        // The saved default vanished (uninstalled/renamed) — fall back to
-        // the built-in engine if one is present, otherwise clear it.
+
         defaultEngineId_.clear();
         for (const auto& e : engines_) if (e.builtin) { defaultEngineId_ = e.id; break; }
         saveDefaultEngineId(defaultEngineId_);
@@ -211,7 +202,7 @@ bool EngineManager::queryOptions(const std::string& id, std::string& error) {
         error = probe.lastError();
         return false;
     }
-    *target = probe.info(); // now carries the real name/author/options
+    *target = probe.info();
     probe.quit();
     return true;
 }
@@ -229,4 +220,4 @@ void EngineManager::setDefaultEngineId(const std::string& id) {
     saveDefaultEngineId(id);
 }
 
-} // namespace chess
+}

@@ -38,9 +38,6 @@ struct BoardHighlights {
     std::optional<Square> selectedSquare;
 };
 
-// Full-frame redraw. Dispatches internally based on ctx.confirm, ctx.chat,
-// and ctx.state/ctx.menu.subScreen. `board`/`highlights` are only used for
-// the board screens (InGame/InEditor/InAnalysis).
 void renderFrame(const AppContext& ctx, const Board& boardToShow, const BoardHighlights& highlights);
 
-} // namespace chess::ui
+}

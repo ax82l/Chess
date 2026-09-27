@@ -34,7 +34,7 @@ bool stdinIsTty() {
 
 RawModeGuard::RawModeGuard() {
     isTty_ = stdinIsTty();
-    if (!isTty_) return; // nothing to do when input is piped/redirected
+    if (!isTty_) return;
 
     termios* orig = new termios();
     if (tcgetattr(STDIN_FILENO, orig) != 0) {
@@ -45,10 +45,7 @@ RawModeGuard::RawModeGuard() {
     savedTermios_ = orig;
 
     termios raw = *orig;
-    // Non-canonical (no line buffering), no local echo (we echo manually
-    // when needed, e.g. in readLine), and ISIG off so Ctrl+C arrives
-    // as a plain byte (0x03) instead of killing the process — that lets us
-    // shut down cleanly through normal RAII instead of an abrupt SIGINT.
+
     raw.c_lflag &= ~(ICANON | ECHO | ISIG);
     raw.c_iflag &= ~(IXON | ICRNL);
     raw.c_cc[VMIN] = 1;
@@ -67,12 +64,7 @@ RawModeGuard::~RawModeGuard() {
 }
 
 namespace {
-    // A one-byte pushback buffer: when ESC-disambiguation reads a byte that
-    // turns out NOT to be part of an escape sequence, that byte must not be
-    // lost — it's whatever the user typed next. Without this, a fast ESC
-    // immediately followed by another keypress would silently eat that
-    // keypress (this was caught by testing: ESC directly followed by 't'
-    // dropped the 't' entirely).
+
     std::optional<unsigned char> g_pending;
 
     bool byteReady(int timeoutMs) {
@@ -105,7 +97,7 @@ KeyPress readKey(int timeoutMs) {
     if (c == '\r' || c == '\n') return {Key::Enter};
     if (c == 't' || c == 'T') return {Key::OpenCommandLine};
 
-    if (c == 0x1B) { // ESC — could be a lone Escape or the start of an arrow sequence
+    if (c == 0x1B) {
         if (!byteReady(50)) return {Key::Escape};
         unsigned char c2;
         if (!readByte(c2)) return {Key::Escape};
@@ -131,25 +123,25 @@ LineInput readLine() {
     LineInput result;
     while (true) {
         unsigned char c;
-        if (!readByte(c)) { result.cancelled = true; return result; } // EOF
+        if (!readByte(c)) { result.cancelled = true; return result; }
 
         if (c == '\r' || c == '\n') {
             std::cout << "\n" << std::flush;
             return result;
         }
-        if (c == 0x03) { // Ctrl+C cancels
+        if (c == 0x03) {
             std::cout << "\n" << std::flush;
             result.text.clear();
             result.cancelled = true;
             return result;
         }
-        if (c == 0x1B) { // Escape cancels; swallow a possible arrow sequence first
+        if (c == 0x1B) {
             if (byteReady(50)) {
                 unsigned char c2;
                 if (readByte(c2)) {
                     if (c2 == '[' && byteReady(50)) {
                         unsigned char c3;
-                        readByte(c3); // part of the arrow sequence; safe to discard
+                        readByte(c3);
                     } else if (c2 != '[') {
                         pushBack(c2);
                     }
@@ -159,7 +151,7 @@ LineInput readLine() {
             result.cancelled = true;
             return result;
         }
-        if (c == 0x7F || c == 0x08) { // backspace
+        if (c == 0x7F || c == 0x08) {
             if (!result.text.empty()) {
                 result.text.pop_back();
                 std::cout << "\b \b" << std::flush;
@@ -173,4 +165,4 @@ LineInput readLine() {
     }
 }
 
-} // namespace chess::input
+}

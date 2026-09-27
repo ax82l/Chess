@@ -17,8 +17,6 @@
 * You should have received a copy of the GNU General Public License
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
-// A single chess move plus the metadata needed to undo it and to print it
-// in SAN (Standard Algebraic Notation) later on.
 #pragma once
 #include "chess_types.hpp"
 
@@ -29,15 +27,13 @@ struct Move {
     Square to = NO_SQUARE;
 
     PieceType movedPiece = PieceType::NONE;
-    PieceType capturedPiece = PieceType::NONE; // NONE if no capture
-    PieceType promotion = PieceType::NONE;     // NONE unless pawn promotes
+    PieceType capturedPiece = PieceType::NONE;
+    PieceType promotion = PieceType::NONE;
 
     bool isEnPassant = false;
     bool isCastleKingside = false;
     bool isCastleQueenside = false;
 
-    // Filled in after generation, used only for disambiguation / check marks
-    // when printing SAN. Not required for move generation itself.
     bool givesCheck = false;
     bool givesCheckmate = false;
 
@@ -48,4 +44,4 @@ struct Move {
     }
 };
 
-} // namespace chess
+}

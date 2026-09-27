@@ -20,6 +20,7 @@
 #include "board.hpp"
 #include <sstream>
 #include <cctype>
+#include <algorithm>
 
 namespace chess {
 
@@ -38,9 +39,8 @@ bool Board::loadFEN(const std::string& fen) {
     int halfmove = 0, fullmove = 1;
 
     if (!(ss >> boardPart >> sideStr >> castleStr >> epStr)) return false;
-    ss >> halfmove >> fullmove; // optional in some FEN strings
+    ss >> halfmove >> fullmove;
 
-    // --- Piece placement ---
     int file = 0, rank = 7;
     for (char c : boardPart) {
         if (c == '/') { file = 0; rank--; continue; }
@@ -53,16 +53,13 @@ bool Board::loadFEN(const std::string& fen) {
         file++;
     }
 
-    // --- Side to move ---
     sideToMove_ = (sideStr == "b") ? Color::BLACK : Color::WHITE;
 
-    // --- Castling rights ---
     castleWK_ = castleStr.find('K') != std::string::npos;
     castleWQ_ = castleStr.find('Q') != std::string::npos;
     castleBK_ = castleStr.find('k') != std::string::npos;
     castleBQ_ = castleStr.find('q') != std::string::npos;
 
-    // --- En passant target ---
     enPassantSquare_ = (epStr == "-") ? NO_SQUARE : squareFromString(epStr);
 
     halfmoveClock_ = halfmove;
@@ -110,8 +107,7 @@ Square Board::kingSquare(Color color) const {
 bool Board::isSquareAttacked(Square target, Color bySide) const {
     int tf = fileOf(target), tr = rankOf(target);
 
-    // Pawn attacks: a pawn on (f,r) attacks diagonally forward.
-    int pawnRankOffset = (bySide == Color::WHITE) ? -1 : 1; // attacker's pawn sits behind the attack
+    int pawnRankOffset = (bySide == Color::WHITE) ? -1 : 1;
     for (int df : {-1, 1}) {
         int f = tf + df, r = tr + pawnRankOffset;
         if (onBoard(f, r)) {
@@ -120,7 +116,6 @@ bool Board::isSquareAttacked(Square target, Color bySide) const {
         }
     }
 
-    // Knight attacks
     static const std::pair<int,int> knightOffsets[] = {
         {1,2},{2,1},{2,-1},{1,-2},{-1,-2},{-2,-1},{-2,1},{-1,2}
     };
@@ -132,7 +127,6 @@ bool Board::isSquareAttacked(Square target, Color bySide) const {
         }
     }
 
-    // King attacks (adjacent squares)
     for (int df = -1; df <= 1; df++) {
         for (int dr = -1; dr <= 1; dr++) {
             if (df == 0 && dr == 0) continue;
@@ -144,7 +138,6 @@ bool Board::isSquareAttacked(Square target, Color bySide) const {
         }
     }
 
-    // Sliding pieces: bishop/queen on diagonals, rook/queen on files/ranks.
     static const std::pair<int,int> diagDirs[] = {{1,1},{1,-1},{-1,1},{-1,-1}};
     static const std::pair<int,int> straightDirs[] = {{1,0},{-1,0},{0,1},{0,-1}};
 
@@ -178,7 +171,7 @@ bool Board::isSquareAttacked(Square target, Color bySide) const {
 
 bool Board::isInCheck(Color color) const {
     Square king = kingSquare(color);
-    if (king == NO_SQUARE) return false; // shouldn't happen in a valid position
+    if (king == NO_SQUARE) return false;
     return isSquareAttacked(king, opposite(color));
 }
 
@@ -206,10 +199,9 @@ void Board::generatePawnMoves(Square from, std::vector<Move>& out) const {
         }
     };
 
-    // Single push
     if (onBoard(f, r + dir) && squares_[makeSquare(f, r + dir)].isEmpty()) {
         addWithPromotion(makeSquare(f, r + dir), PieceType::NONE, false);
-        // Double push from starting rank
+
         if (r == startRank && squares_[makeSquare(f, r + 2 * dir)].isEmpty()) {
             Move m;
             m.from = from; m.to = makeSquare(f, r + 2 * dir); m.movedPiece = PieceType::PAWN;
@@ -217,7 +209,6 @@ void Board::generatePawnMoves(Square from, std::vector<Move>& out) const {
         }
     }
 
-    // Captures (including en passant)
     for (int df : {-1, 1}) {
         int nf = f + df, nr = r + dir;
         if (!onBoard(nf, nr)) continue;
@@ -268,7 +259,7 @@ void Board::generateSlidingMoves(Square from, const std::vector<std::pair<int,in
                     m.capturedPiece = target.type;
                     out.push_back(m);
                 }
-                break; // blocked, stop sliding this direction
+                break;
             }
             nf += df; nr += dr;
         }
@@ -293,33 +284,63 @@ void Board::generateKingMoves(Square from, std::vector<Move>& out) const {
         }
     }
 
-    // Castling: squares between king and rook must be empty, and the king
-    // may not currently be in check, pass through, or land on an attacked square.
     Color us = king.color;
-    Color enemy = opposite(us);
     int rank = (us == Color::WHITE) ? 0 : 7;
     bool kingSide = (us == Color::WHITE) ? castleWK_ : castleBK_;
     bool queenSide = (us == Color::WHITE) ? castleWQ_ : castleBQ_;
 
-    if (kingSide &&
-        squares_[makeSquare(5, rank)].isEmpty() && squares_[makeSquare(6, rank)].isEmpty() &&
-        !isSquareAttacked(makeSquare(4, rank), enemy) &&
-        !isSquareAttacked(makeSquare(5, rank), enemy) &&
-        !isSquareAttacked(makeSquare(6, rank), enemy)) {
+    if (kingSide && canCastle(us, from, true)) {
         Move m; m.from = from; m.to = makeSquare(6, rank); m.movedPiece = PieceType::KING;
         m.isCastleKingside = true;
         out.push_back(m);
     }
-    if (queenSide &&
-        squares_[makeSquare(3, rank)].isEmpty() && squares_[makeSquare(2, rank)].isEmpty() &&
-        squares_[makeSquare(1, rank)].isEmpty() &&
-        !isSquareAttacked(makeSquare(4, rank), enemy) &&
-        !isSquareAttacked(makeSquare(3, rank), enemy) &&
-        !isSquareAttacked(makeSquare(2, rank), enemy)) {
+    if (queenSide && canCastle(us, from, false)) {
         Move m; m.from = from; m.to = makeSquare(2, rank); m.movedPiece = PieceType::KING;
         m.isCastleQueenside = true;
         out.push_back(m);
     }
+}
+
+Square Board::findCastlingRookSquare(Color us, int rank, bool kingSide) const {
+    if (kingSide) {
+        for (int f = 7; f >= 0; f--) {
+            Square sq = makeSquare(f, rank);
+            if (squares_[sq].type == PieceType::ROOK && squares_[sq].color == us) return sq;
+        }
+    } else {
+        for (int f = 0; f <= 7; f++) {
+            Square sq = makeSquare(f, rank);
+            if (squares_[sq].type == PieceType::ROOK && squares_[sq].color == us) return sq;
+        }
+    }
+    return NO_SQUARE;
+}
+
+bool Board::canCastle(Color us, Square kingSq, bool kingSide) const {
+    int rank = rankOf(kingSq);
+    Square rookSq = findCastlingRookSquare(us, rank, kingSide);
+    if (rookSq == NO_SQUARE) return false;
+
+    int kingFile = fileOf(kingSq);
+    int rookFile = fileOf(rookSq);
+    int destKingFile = kingSide ? 6 : 2;
+    int destRookFile = kingSide ? 5 : 3;
+
+    int lo = std::min({kingFile, rookFile, destKingFile, destRookFile});
+    int hi = std::max({kingFile, rookFile, destKingFile, destRookFile});
+    for (int f = lo; f <= hi; f++) {
+        Square sq = makeSquare(f, rank);
+        if (sq == kingSq || sq == rookSq) continue;
+        if (!squares_[sq].isEmpty()) return false;
+    }
+
+    Color enemy = opposite(us);
+    int step = (destKingFile > kingFile) ? 1 : (destKingFile < kingFile ? -1 : 0);
+    for (int f = kingFile; ; f += step) {
+        if (isSquareAttacked(makeSquare(f, rank), enemy)) return false;
+        if (f == destKingFile) break;
+    }
+    return true;
 }
 
 void Board::generatePseudoLegalMoves(std::vector<Move>& out) const {
@@ -350,8 +371,7 @@ std::vector<Move> Board::generateLegalMoves() const {
     legalMoves.reserve(pseudoMoves.size());
 
     for (const Move& m : pseudoMoves) {
-        // Try the move on a scratch copy of the board; keep it only if our
-        // own king is safe afterwards. Simple and correct, if not the fastest.
+
         Board scratch = *this;
         UndoInfo undo;
         scratch.makeMove(m, undo);
@@ -374,57 +394,59 @@ void Board::makeMove(const Move& move, UndoInfo& undo) {
     Piece moving = squares_[move.from];
     Color us = moving.color;
 
-    // Reset en passant target; it will be re-set below only for double pawn pushes.
+    Square preWQRook = findCastlingRookSquare(Color::WHITE, 0, false);
+    Square preWKRook = findCastlingRookSquare(Color::WHITE, 0, true);
+    Square preBQRook = findCastlingRookSquare(Color::BLACK, 7, false);
+    Square preBKRook = findCastlingRookSquare(Color::BLACK, 7, true);
+
     enPassantSquare_ = NO_SQUARE;
 
-    // Handle en passant capture: the captured pawn is NOT on the destination square.
     if (move.isEnPassant) {
         int dir = (us == Color::WHITE) ? -1 : 1;
         Square capturedSq = makeSquare(fileOf(move.to), rankOf(move.to) + dir);
         squares_[capturedSq] = Piece{};
     }
 
-    // Move the piece.
-    squares_[move.to] = moving;
-    squares_[move.from] = Piece{};
+    if (move.isCastleKingside || move.isCastleQueenside) {
+        bool kingSide = move.isCastleKingside;
+        Square rookSq = findCastlingRookSquare(us, rankOf(move.from), kingSide);
+        Piece rookPiece = (rookSq != NO_SQUARE) ? squares_[rookSq] : Piece{PieceType::ROOK, us};
+        Square rookDest = makeSquare(kingSide ? 5 : 3, rankOf(move.from));
 
-    // Handle promotion.
-    if (move.promotion != PieceType::NONE) {
-        squares_[move.to].type = move.promotion;
+        squares_[move.from] = Piece{};
+        if (rookSq != NO_SQUARE && rookSq != move.to) squares_[rookSq] = Piece{};
+        squares_[move.to] = moving;
+        squares_[rookDest] = rookPiece;
+
+        undo.castleRookFrom = rookSq;
+        undo.castleRookTo = rookDest;
+    } else {
+        squares_[move.to] = moving;
+        squares_[move.from] = Piece{};
+
+        if (move.promotion != PieceType::NONE) {
+            squares_[move.to].type = move.promotion;
+        }
     }
 
-    // Handle castling: also move the rook.
-    if (move.isCastleKingside) {
-        int rank = rankOf(move.from);
-        squares_[makeSquare(5, rank)] = squares_[makeSquare(7, rank)];
-        squares_[makeSquare(7, rank)] = Piece{};
-    } else if (move.isCastleQueenside) {
-        int rank = rankOf(move.from);
-        squares_[makeSquare(3, rank)] = squares_[makeSquare(0, rank)];
-        squares_[makeSquare(0, rank)] = Piece{};
-    }
-
-    // Double pawn push sets the new en passant target square.
     if (moving.type == PieceType::PAWN && abs(rankOf(move.to) - rankOf(move.from)) == 2) {
         int dir = (us == Color::WHITE) ? -1 : 1;
         enPassantSquare_ = makeSquare(fileOf(move.to), rankOf(move.to) + dir);
     }
 
-    // Update castling rights if king or rook moved, or a rook was captured.
     if (moving.type == PieceType::KING) {
         if (us == Color::WHITE) { castleWK_ = false; castleWQ_ = false; }
         else { castleBK_ = false; castleBQ_ = false; }
     }
     auto clearRookRight = [&](Square sq) {
-        if (sq == makeSquare(0,0)) castleWQ_ = false;
-        if (sq == makeSquare(7,0)) castleWK_ = false;
-        if (sq == makeSquare(0,7)) castleBQ_ = false;
-        if (sq == makeSquare(7,7)) castleBK_ = false;
+        if (sq == preWQRook) castleWQ_ = false;
+        if (sq == preWKRook) castleWK_ = false;
+        if (sq == preBQRook) castleBQ_ = false;
+        if (sq == preBKRook) castleBK_ = false;
     };
     clearRookRight(move.from);
     clearRookRight(move.to);
 
-    // Halfmove clock: resets on pawn move or capture, otherwise increments.
     if (moving.type == PieceType::PAWN || move.isCapture()) halfmoveClock_ = 0;
     else halfmoveClock_++;
 
@@ -437,28 +459,32 @@ void Board::unmakeMove(const UndoInfo& undo) {
     sideToMove_ = opposite(sideToMove_);
     Color us = sideToMove_;
 
-    Piece moved = squares_[move.to];
-    if (move.promotion != PieceType::NONE) moved.type = PieceType::PAWN;
+    if (move.isCastleKingside || move.isCastleQueenside) {
 
-    squares_[move.from] = moved;
-    squares_[move.to] = Piece{};
+        Piece kingPiece = squares_[move.to];
+        Piece rookPiece = (undo.castleRookFrom != NO_SQUARE) ? squares_[undo.castleRookTo] : Piece{};
 
-    if (move.isEnPassant) {
-        int dir = (us == Color::WHITE) ? -1 : 1;
-        Square capturedSq = makeSquare(fileOf(move.to), rankOf(move.to) + dir);
-        squares_[capturedSq] = Piece{PieceType::PAWN, opposite(us)};
-    } else if (move.capturedPiece != PieceType::NONE) {
-        squares_[move.to] = Piece{move.capturedPiece, opposite(us)};
-    }
+        squares_[move.to] = Piece{};
+        if (undo.castleRookFrom != NO_SQUARE && undo.castleRookTo != move.to) {
+            squares_[undo.castleRookTo] = Piece{};
+        }
 
-    if (move.isCastleKingside) {
-        int rank = rankOf(move.from);
-        squares_[makeSquare(7, rank)] = squares_[makeSquare(5, rank)];
-        squares_[makeSquare(5, rank)] = Piece{};
-    } else if (move.isCastleQueenside) {
-        int rank = rankOf(move.from);
-        squares_[makeSquare(0, rank)] = squares_[makeSquare(3, rank)];
-        squares_[makeSquare(3, rank)] = Piece{};
+        squares_[move.from] = kingPiece;
+        if (undo.castleRookFrom != NO_SQUARE) squares_[undo.castleRookFrom] = rookPiece;
+    } else {
+        Piece moved = squares_[move.to];
+        if (move.promotion != PieceType::NONE) moved.type = PieceType::PAWN;
+
+        squares_[move.from] = moved;
+        squares_[move.to] = Piece{};
+
+        if (move.isEnPassant) {
+            int dir = (us == Color::WHITE) ? -1 : 1;
+            Square capturedSq = makeSquare(fileOf(move.to), rankOf(move.to) + dir);
+            squares_[capturedSq] = Piece{PieceType::PAWN, opposite(us)};
+        } else if (move.capturedPiece != PieceType::NONE) {
+            squares_[move.to] = Piece{move.capturedPiece, opposite(us)};
+        }
     }
 
     castleWK_ = undo.prevCastleWK;
@@ -471,4 +497,4 @@ void Board::unmakeMove(const UndoInfo& undo) {
     if (us == Color::BLACK) fullmoveNumber_--;
 }
 
-} // namespace chess
+}

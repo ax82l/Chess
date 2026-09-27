@@ -33,7 +33,7 @@ int randInt(int lo, int hi) {
     return d(rng());
 }
 
-} // namespace
+}
 
 std::optional<GeneratedPuzzle> generatePuzzle(const PuzzleGenParams& params) {
     int candidatesChecked = 0;
@@ -45,13 +45,8 @@ std::optional<GeneratedPuzzle> generatePuzzle(const PuzzleGenParams& params) {
 
         for (int ply = 0; ply < targetPlies; ply++) {
             std::vector<Move> moves = board.generateLegalMoves();
-            if (moves.empty()) break; // the random game itself ended — start a fresh one
+            if (moves.empty()) break;
 
-            // Mild bias toward captures: makes material imbalances (and
-            // therefore real mating chances) show up far more often than
-            // fully uniform random play would, while every move played is
-            // still completely legal — the position is a real, reachable
-            // game state either way.
             std::vector<Move> captures;
             for (const Move& m : moves) if (m.isCapture()) captures.push_back(m);
             Move chosen = (!captures.empty() && randInt(0, 99) < 55)
@@ -59,16 +54,12 @@ std::optional<GeneratedPuzzle> generatePuzzle(const PuzzleGenParams& params) {
                 : moves[randInt(0, static_cast<int>(moves.size()) - 1)];
 
             UndoInfo undo;
-            board.makeMove(chosen, undo); // no need to unmake — this IS the game we're keeping
+            board.makeMove(chosen, undo);
 
-            // Only start checking once the game has some development
-            // behind it, and not on every single ply (mate-search isn't
-            // free) — every 3rd ply from move 6 onward is a reasonable
-            // balance of variety vs. cost.
             if (ply < 6 || ply % 3 != 0) continue;
 
             std::vector<Move> replies = board.generateLegalMoves();
-            if (replies.empty()) break; // already checkmate/stalemate — start a fresh game
+            if (replies.empty()) break;
 
             candidatesChecked++;
             MateSearchLimits limits;
@@ -85,10 +76,9 @@ std::optional<GeneratedPuzzle> generatePuzzle(const PuzzleGenParams& params) {
             }
             if (candidatesChecked >= params.maxCandidatePositions) break;
         }
-        // Ran out of plies (or the random game ended) without finding a
-        // forced mate — try an entirely fresh random game.
+
     }
     return std::nullopt;
 }
 
-} // namespace chess
+}

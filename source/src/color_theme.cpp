@@ -42,12 +42,12 @@ RGB hexToRgb(const std::string& hex) {
     std::string h = hex;
     if (!h.empty() && h[0] == '#') h = h.substr(1);
     if (h.size() == 3) {
-        // Expand shorthand "abc" -> "aabbcc"
+
         std::string expanded;
         for (char c : h) { expanded += c; expanded += c; }
         h = expanded;
     }
-    if (h.size() != 6) return RGB{0, 0, 0}; // caller should validate with isValidHex first
+    if (h.size() != 6) return RGB{0, 0, 0};
     RGB c;
     c.r = hexPairToInt(h, 0);
     c.g = hexPairToInt(h, 2);
@@ -114,22 +114,19 @@ std::string ansiFg(const RGB& c) {
 
 RGB deriveHighlight(const RGB& squareColor) {
     HSL hsl = rgbToHsl(squareColor);
-    // Shift toward a warm "selection" hue (~55 degrees = yellow-gold, the
-    // conventional "this square was involved in the last move" color used
-    // by most chess UIs), and boost saturation so it reads clearly even on
-    // a near-gray theme.
+
     constexpr double TARGET_HUE = 55.0;
-    constexpr double SHIFT_AMOUNT = 0.65; // how far to pull toward the target hue (0..1)
+    constexpr double SHIFT_AMOUNT = 0.65;
 
     double diff = TARGET_HUE - hsl.h;
-    // Take the shortest path around the color wheel.
+
     if (diff > 180.0) diff -= 360.0;
     if (diff < -180.0) diff += 360.0;
 
     HSL shifted;
     shifted.h = std::fmod(hsl.h + diff * SHIFT_AMOUNT + 360.0, 360.0);
-    shifted.s = std::clamp(hsl.s * 0.4 + 0.55, 0.0, 1.0); // push saturation up
-    shifted.l = std::clamp(hsl.l, 0.35, 0.75);              // keep lightness in a visible mid-range
+    shifted.s = std::clamp(hsl.s * 0.4 + 0.55, 0.0, 1.0);
+    shifted.l = std::clamp(hsl.l, 0.35, 0.75);
 
     return hslToRgb(shifted);
 }
@@ -137,26 +134,22 @@ RGB deriveHighlight(const RGB& squareColor) {
 RGB deriveCheckColor(const RGB& userPreference) {
     constexpr RGB PURE_RED{255, 0, 0};
     HSL pref = rgbToHsl(userPreference);
-    HSL red = rgbToHsl(PURE_RED); // hue = 0
+    HSL red = rgbToHsl(PURE_RED);
 
-    // Circular hue distance, 0..180.
     double dist = std::abs(pref.h - red.h);
     if (dist > 180.0) dist = 360.0 - dist;
 
-    // The closer the user's pick already is to red, the harder we pull it
-    // toward pure red (they clearly intended "red-ish", so commit fully).
-    // The farther it is, the more we respect their original choice.
     double pullToRed = 1.0 - (dist / 180.0);
 
     HSL result;
-    // Interpolate hue along the shortest arc toward 0 (red).
+
     double hueDiff = red.h - pref.h;
     if (hueDiff > 180.0) hueDiff -= 360.0;
     if (hueDiff < -180.0) hueDiff += 360.0;
     result.h = std::fmod(pref.h + hueDiff * pullToRed + 360.0, 360.0);
-    // Saturation/lightness also pulled toward a strong, alarming red.
+
     result.s = pref.s + (red.s - pref.s) * pullToRed;
-    result.l = pref.l + (0.5 - pref.l) * pullToRed; // pure red's HSL lightness is 0.5
+    result.l = pref.l + (0.5 - pref.l) * pullToRed;
 
     return hslToRgb(result);
 }
@@ -210,8 +203,7 @@ RGB ensureContrast(const RGB& color, const RGB& background, double minRatio) {
 
     HSL hsl = rgbToHsl(color);
     HSL bgHsl = rgbToHsl(background);
-    // Push lightness away from the background's lightness, in whichever
-    // direction has more room to move, a few steps at a time.
+
     double direction = (bgHsl.l >= 0.5) ? -1.0 : 1.0;
 
     RGB attempt = color;
@@ -221,7 +213,7 @@ RGB ensureContrast(const RGB& color, const RGB& background, double minRatio) {
         attempt = hslToRgb(candidate);
         if (contrastRatio(attempt, background) >= minRatio) return attempt;
     }
-    return attempt; // best effort if we hit the clamp before reaching the target
+    return attempt;
 }
 
 RGB ensureContrastAgainstAll(const RGB& color, const std::vector<RGB>& backgrounds, double minRatio) {
@@ -237,11 +229,6 @@ RGB ensureContrastAgainstAll(const RGB& color, const std::vector<RGB>& backgroun
     RGB best = color;
     double bestWorst = worstRatio(color);
 
-    // Scan a range of lightness offsets in both directions (not just one,
-    // like the single-background version — with several targets pulling
-    // in different directions, the "obviously correct" direction isn't
-    // always obvious) and keep whichever clears every target first, or
-    // failing that, whichever gets closest overall.
     for (int step = -16; step <= 16; step++) {
         if (step == 0) continue;
         HSL candidate = hsl;
@@ -251,8 +238,8 @@ RGB ensureContrastAgainstAll(const RGB& color, const std::vector<RGB>& backgroun
         if (worst >= minRatio) return attempt;
         if (worst > bestWorst) { bestWorst = worst; best = attempt; }
     }
-    return best; // best effort — improves on the original even if no
-                 // single lightness value clears every target at once
+    return best;
+
 }
 
-} // namespace chess::ui
+}
