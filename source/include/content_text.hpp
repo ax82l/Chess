@@ -27,7 +27,7 @@ namespace chess::content {
 inline std::string versionString() {
     return std::to_string(CHESS_TUI_VERSION_MAJOR) + "." +
            std::to_string(CHESS_TUI_VERSION_MINOR) + "." +
-           std::to_string(CHESS_TUI_VERSION_PATCH);
+           std::to_string(CHESS_TUI_VERSION_PATCH) + CHESS_TUI_VERSION_SUFFIX;
 }
 
 inline std::vector<std::string> helpLines() {
@@ -89,6 +89,12 @@ inline std::vector<std::string> helpLines() {
         "  /san            Show the move list.",
         "  /isan <moves>   Play SAN moves onto the analysis",
         "                  position, e.g. /isan e4 e5 Nf3.",
+        "  /eval           Ask the default engine to evaluate the",
+        "                  analysis position and show its best move.",
+        "  /hint           Highlight the default engine's suggested",
+        "                  move for a few seconds (PvP and PvE).",
+        "  /s              Engine Settings (not during PvE/EvE games).",
+        "  /sendraw <text> Send a raw line to the default engine.",
         "  /gm <rule> <v>  Set a game rule from the command line:",
         "                  show_legal_moves, show_all_legal_moves,",
         "                  or fifty_move_rule, each true/false.",

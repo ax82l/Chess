@@ -184,7 +184,7 @@ void UciEngine::startSearch(const SearchLimits& limits) {
     if (limits.depth > 0) go << " depth " << limits.depth;
     if (limits.nodes > 0) go << " nodes " << limits.nodes;
     if (limits.movetimeMs > 0) go << " movetime " << limits.movetimeMs;
-    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " depth 15";
+    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " movetime 5000";
     sendLine(go.str());
     status_ = EngineSessionStatus::Searching;
 }

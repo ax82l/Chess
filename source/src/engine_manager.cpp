@@ -127,45 +127,91 @@ void EngineManager::init(const std::string& executableArgv0) {
     std::string dir = executableDirectory(executableArgv0);
     exeDir_ = dir;
     enginesFolder_ = dir + "/engines";
-    builtinFolder_ = dir + "/buildin_engine/" + detectPlatformFolderName();
-    ensureDirectory(dir + "/engines");
+    ensureDirectory(enginesFolder_);
+
+    std::string root = dir + "/buildin_engine";
+    for (const char* rel : {"/buildin_engine", "/../buildin_engine", "/../../buildin_engine"}) {
+        if (pathExists(dir + rel)) { root = dir + rel; break; }
+    }
+    ensureDirectory(root);
+    for (const char* platform : {"android_arm64", "android_armv7", "linux_arm64", "linux_armv7",
+                                 "linux_riscv64", "linux_x86_64", "macos", "windows_arm64", "windows_x86_64"}) {
+        ensureDirectory(root + "/" + platform);
+    }
+    builtinFolder_ = root + "/" + detectPlatformFolderName();
     defaultEngineId_ = loadDefaultEngineId();
     rescan();
 }
 
-void EngineManager::scanFolder(const std::string& folder, bool builtin) {
+bool looksLikeUnmarkedBinary(const std::string& name, const std::string& path) {
+    auto dot = name.find_last_of('.');
+    if (dot != std::string::npos) {
+        std::string ext = name.substr(dot);
+        for (char& c : ext) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (ext != ".exe") return false;
+    }
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) return false;
+    return st.st_size > 1024 * 1024;
+}
+
+bool isSkippedFolder(const std::string& name) {
+    return name == "src" || name == "scripts" || name == "wiki" || name == "tests" || name[0] == '.';
+}
+
+void EngineManager::scanFolder(const std::string& folder, bool builtin, int depth) {
     DIR* dir = opendir(folder.c_str());
     if (!dir) return;
+    std::vector<std::string> names;
     struct dirent* entry;
     while ((entry = readdir(dir)) != nullptr) {
         std::string name = entry->d_name;
         if (name == "." || name == "..") continue;
+        names.push_back(name);
+    }
+    closedir(dir);
+    std::sort(names.begin(), names.end());
+
+    for (const std::string& name : names) {
         std::string fullPath = folder + "/" + name;
-        if (!isExecutableFile(fullPath)) continue;
+        struct stat st;
+        if (stat(fullPath.c_str(), &st) != 0) continue;
+
+        if (S_ISDIR(st.st_mode)) {
+            if (depth < 2 && !isSkippedFolder(name)) scanFolder(fullPath, builtin, depth + 1);
+            continue;
+        }
+
+        if (!isExecutableFile(fullPath)) {
+            if (builtin && looksLikeUnmarkedBinary(name, fullPath)) chmod(fullPath.c_str(), 0755);
+            if (!isExecutableFile(fullPath)) continue;
+        }
 
         EngineInfo info;
         info.id = sanitizeId(name);
         info.displayName = name;
         info.path = fullPath;
         info.builtin = builtin;
-
-        if (EngineInfo* existing = find(info.id)) {
-            if (existing->queried) {
-                info.queried = true;
-                info.options = existing->options;
-                info.displayName = existing->displayName;
-                info.author = existing->author;
-            }
-        }
         engines_.push_back(std::move(info));
     }
-    closedir(dir);
 }
 
 void EngineManager::rescan() {
+    std::vector<EngineInfo> previous = std::move(engines_);
     engines_.clear();
     scanFolder(builtinFolder_, true);
     scanFolder(enginesFolder_, false);
+    for (auto& e : engines_) {
+        for (const auto& old : previous) {
+            if (old.id == e.id && old.queried) {
+                e.queried = true;
+                e.options = old.options;
+                e.displayName = old.displayName;
+                e.author = old.author;
+                break;
+            }
+        }
+    }
 
     std::vector<std::string> present;
     present.reserve(engines_.size());

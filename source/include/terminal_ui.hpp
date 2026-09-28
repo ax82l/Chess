@@ -36,6 +36,8 @@ struct BoardHighlights {
     std::vector<Square> legalDestinations;
     std::optional<Square> cursorSquare;
     std::optional<Square> selectedSquare;
+    std::optional<Square> hintFrom;
+    std::optional<Square> hintTo;
 };
 
 void renderFrame(const AppContext& ctx, const Board& boardToShow, const BoardHighlights& highlights);

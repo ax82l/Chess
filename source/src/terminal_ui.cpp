@@ -58,6 +58,10 @@ namespace {
         bool isLight = (fileOf(sq) + rankOf(sq)) % 2 == 1;
         RGB base = isLight ? theme.lightSquare : theme.darkSquare;
         if (hl.checkSquare.has_value() && *hl.checkSquare == sq) return theme.checkColor();
+        if ((hl.hintFrom.has_value() && *hl.hintFrom == sq) ||
+            (hl.hintTo.has_value() && *hl.hintTo == sq)) {
+            return theme.hintColor();
+        }
         if ((hl.lastMoveFrom.has_value() && *hl.lastMoveFrom == sq) ||
             (hl.lastMoveTo.has_value() && *hl.lastMoveTo == sq)) {
             return isLight ? theme.lastMoveLight() : theme.lastMoveDark();
@@ -98,6 +102,8 @@ namespace {
 
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
         std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
+        items.push_back("Depth: " + (ctx.engineDepthLimit == 0 ? std::string("unlimited") : std::to_string(ctx.engineDepthLimit)));
+        items.push_back("Think time: " + (ctx.engineThinkTimeMs == 0 ? std::string("unlimited") : std::to_string(ctx.engineThinkTimeMs) + " ms"));
         if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
         if (mode == GameMode::PvE) {
             std::string engineLabel = "Choose engine";
@@ -334,15 +340,21 @@ namespace {
         }
     }
 
+    std::vector<std::string> gameRulesLabels(const AppContext& ctx) {
+        std::vector<std::string> labels;
+        if (ctx.menu.modeSelection != GameMode::EvE) {
+            labels.push_back("Show legal moves: " + colorizeState(ctx.rules.showLegalMoves));
+        }
+        labels.push_back("Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves));
+        labels.push_back("Fifty-move rule: " + colorizeState(ctx.rules.fiftyMoveRule));
+        labels.push_back("Save rules");
+        labels.push_back("Load rules");
+        labels.push_back("Exit");
+        return labels;
+    }
+
     void renderGameRulesScreen(const AppContext& ctx, std::ostringstream& out) {
-        std::vector<std::string> labels = {
-            "Show legal moves: " + colorizeState(ctx.rules.showLegalMoves),
-            "Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves),
-            "Fifty-move rule: " + colorizeState(ctx.rules.fiftyMoveRule),
-            "Save rules",
-            "Load rules",
-            "Exit"
-        };
+        std::vector<std::string> labels = gameRulesLabels(ctx);
         out << " Game Rules\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
@@ -455,16 +467,26 @@ namespace {
     void renderAnalysisScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  Analysis\n\n";
         std::vector<std::string> panel;
-        panel.push_back((ctx.analysisMenuFocused ? "> " : "  ") + std::string("Exit"));
-        if (ctx.analysisEngineSelected) {
+        std::vector<std::string> labels = analysisActionLabels(ctx);
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = ctx.analysisMenuFocused && ctx.analysisList.index == static_cast<int>(i);
+            panel.push_back((selected ? "> " : "  ") + labels[i]);
+        }
+        if (!ctx.analysisInfoLines.empty()) {
             panel.push_back("");
-            panel.push_back("Analysis engine: none");
-            panel.push_back("Depth: -");
-            panel.push_back("Eval: --");
-            panel.push_back("[--------------------]");
+            for (const auto& line : ctx.analysisInfoLines) panel.push_back(line);
         }
         drawBoardGrid(ctx, board, hl, out, panel);
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
+    }
+
+    void renderAnalysisSetup(const AppContext& ctx, std::ostringstream& out) {
+        std::vector<std::string> labels = {"Start position", "Load FEN", "Load SAN moves", "Exit"};
+        out << " Analysis\n\n";
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.menu.analysisSetupList.index);
+            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+        }
     }
 }
 
@@ -488,6 +510,7 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
             case MenuSubScreen::GameRules:  renderGameRulesScreen(ctx, out); break;
             case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
             case MenuSubScreen::About:      renderAboutScreen(ctx, out); break;
+            case MenuSubScreen::AnalysisSetup: renderAnalysisSetup(ctx, out); break;
             case MenuSubScreen::License:    renderTextPage(ctx, content::loadLicenseLines(ctx.engineManager.exeDirectory()), out); break;
         }
         if (!ctx.statusMessage.empty() && ctx.menu.subScreen != MenuSubScreen::Help && ctx.menu.subScreen != MenuSubScreen::About

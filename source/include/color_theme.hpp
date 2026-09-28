@@ -93,6 +93,17 @@ struct Theme {
         return dist(guardedLight, c) <= dist(guardedDark, c) ? guardedLight : guardedDark;
     }
 
+    RGB hintPreference{255, 195, 0};
+    RGB hintColor() const {
+        RGB c = deriveCheckColor(hintPreference);
+        RGB guardedLight = ensureContrastAgainstAll(c, {lightSquare, whitePieceColor(), blackPieceColor()});
+        RGB guardedDark  = ensureContrastAgainstAll(c, {darkSquare, whitePieceColor(), blackPieceColor()});
+        auto dist = [](const RGB& a, const RGB& b) {
+            return (a.r-b.r)*(a.r-b.r) + (a.g-b.g)*(a.g-b.g) + (a.b-b.b)*(a.b-b.b);
+        };
+        return dist(guardedLight, c) <= dist(guardedDark, c) ? guardedLight : guardedDark;
+    }
+
     RGB legalMoveDot() const { return deriveLegalMoveDot(lastMoveLight(), lastMoveDark()); }
 
     RGB whitePieceColor() const {

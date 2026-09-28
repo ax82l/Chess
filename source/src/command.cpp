@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "command.hpp"
+#include <iomanip>
 #include "color_theme.hpp"
 #include "notation.hpp"
 #include "settings_persistence.hpp"
@@ -110,7 +111,7 @@ namespace {
             Color mover = board.sideToMove();
             UndoInfo undo;
             board.makeMove(*matched, undo);
-            history.push_back(HistoryEntry{*matched, san, mover});
+            history.push_back(HistoryEntry{*matched, san, mover, undo});
             applied++;
         }
         std::ostringstream msg;
@@ -224,6 +225,10 @@ CommandRouter::CommandRouter() {
             }
             if (!ctx.analysisBoard.loadFEN(fen)) return {false, "That FEN string couldn't be parsed."};
             ctx.analysisHistory.clear();
+            ctx.analysisRedo.clear();
+            ctx.analysisInfoLines.clear();
+            ctx.hintFrom.reset();
+            ctx.hintTo.reset();
             return {true, "Analysis position updated."};
         }
     });
@@ -252,6 +257,10 @@ CommandRouter::CommandRouter() {
         false, {AppState::InAnalysis},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.empty()) return {false, "Usage: /isan e4 e5 Nf3 ..."};
+            ctx.analysisRedo.clear();
+            ctx.analysisInfoLines.clear();
+            ctx.hintFrom.reset();
+            ctx.hintTo.reset();
             return applyMoveSequence(ctx.analysisBoard, ctx.analysisHistory, args);
         }
     });
@@ -329,6 +338,82 @@ CommandRouter::CommandRouter() {
                 out << "\n[engine session ended — it will restart automatically next time]";
             }
             return {true, out.str()};
+        }
+    });
+
+    registerCommand({
+        "eval", {},
+        "/eval",
+        "Asks the default engine to evaluate the analysis position and highlights its best move.",
+        false, {AppState::InAnalysis},
+        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            std::string error;
+            if (!ensureActiveEngineSession(ctx, error)) return {false, error};
+            ctx.activeEngineSession->setPosition(ctx.analysisBoard.toFEN());
+            SearchLimits limits;
+            limits.depth = ctx.engineDepthLimit;
+            limits.movetimeMs = ctx.engineThinkTimeMs;
+            EngineResult result = ctx.activeEngineSession->search(limits);
+            if (!ctx.activeEngineSession->alive()) {
+                ctx.activeEngineSession.reset();
+                return {false, "Engine disconnected during evaluation."};
+            }
+            bool blackToMove = (ctx.analysisBoard.sideToMove() == Color::BLACK);
+            std::ostringstream evalText;
+            if (result.scoreMate) {
+                int m = blackToMove ? -*result.scoreMate : *result.scoreMate;
+                evalText << "Eval: mate in " << m;
+            } else if (result.scoreCp) {
+                double cp = blackToMove ? -*result.scoreCp : *result.scoreCp;
+                evalText << "Eval: " << (cp >= 0 ? "+" : "") << std::fixed << std::setprecision(2) << cp;
+            } else {
+                evalText << "Eval: --";
+            }
+            ctx.analysisInfoLines.clear();
+            ctx.analysisInfoLines.push_back(ctx.activeEngineSession->name());
+            ctx.analysisInfoLines.push_back("Depth: " + std::to_string(result.depthReached));
+            ctx.analysisInfoLines.push_back(evalText.str());
+            if (result.bestMoveUci.size() >= 4) {
+                ctx.analysisInfoLines.push_back("Best: " + result.bestMoveUci);
+                ctx.hintFrom = squareFromString(result.bestMoveUci.substr(0, 2));
+                ctx.hintTo = squareFromString(result.bestMoveUci.substr(2, 2));
+                ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::hours(1);
+            }
+            return {true, evalText.str()};
+        }
+    });
+
+    registerCommand({
+        "hint", {},
+        "/hint",
+        "Asks the default engine for a move in the current position and highlights it on the board for a few seconds. PvP/PvE only.",
+        false, {AppState::InGame},
+        [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
+            if (ctx.currentGameMode == GameMode::EvE) return {false, "Hints aren't available in EvE — there's no one to hint."};
+            if (ctx.result != GameResult::ONGOING) return {false, "The game is already over."};
+
+            std::string error;
+            if (!ensureActiveEngineSession(ctx, error)) return {false, error};
+
+            ctx.activeEngineSession->setPosition(ctx.board.toFEN());
+            SearchLimits limits;
+            limits.depth = ctx.engineDepthLimit;
+            limits.movetimeMs = ctx.engineThinkTimeMs;
+            EngineResult result = ctx.activeEngineSession->search(limits);
+
+            if (!ctx.activeEngineSession->alive()) {
+                ctx.activeEngineSession.reset();
+                return {false, "Engine disconnected while thinking of a hint."};
+            }
+            if (result.bestMoveUci.size() < 4) return {false, "Engine didn't return a usable move."};
+
+            Square from = squareFromString(result.bestMoveUci.substr(0, 2));
+            Square to = squareFromString(result.bestMoveUci.substr(2, 2));
+            ctx.hintFrom = from;
+            ctx.hintTo = to;
+            ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            ctx.selectedSquare.reset();
+            return {true, "Hint: " + squareToString(from) + squareToString(to)};
         }
     });
 
@@ -453,13 +538,22 @@ CommandRouter::CommandRouter() {
             }
             if (ctx.state == AppState::InGame) {
                 ctx.analysisBoard.setStartPosition();
-                UndoInfo undo;
-                for (const HistoryEntry& h : ctx.history) ctx.analysisBoard.makeMove(h.move, undo);
-                ctx.analysisHistory = ctx.history;
+                ctx.analysisHistory.clear();
+                for (const HistoryEntry& h : ctx.history) {
+                    UndoInfo undo;
+                    ctx.analysisBoard.makeMove(h.move, undo);
+                    ctx.analysisHistory.push_back(HistoryEntry{h.move, h.san, h.movedBy, undo});
+                }
             } else {
                 ctx.analysisBoard.setStartPosition();
                 ctx.analysisHistory.clear();
             }
+            ctx.analysisRedo.clear();
+            ctx.analysisInfoLines.clear();
+            ctx.hintFrom.reset();
+            ctx.hintTo.reset();
+            ctx.analysisList.index = 0;
+            ctx.analysisMenuFocused = false;
             ctx.state = AppState::InAnalysis;
             return {true, "Entered Analysis."};
         }

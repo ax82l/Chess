@@ -44,7 +44,7 @@ enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
 enum class GameMode { PvP, PvE, EvE };
 enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
 
-enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License };
+enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License, AnalysisSetup };
 
 struct CursorList {
     int index = 0;
@@ -87,6 +87,7 @@ struct MenuNavState {
     int textScrollTop = 0;
 
     bool aboutAtLicenseLink = false;
+    CursorList analysisSetupList;
 };
 
 enum class EngineSettingsPane { EngineList, OptionList };
@@ -156,6 +157,13 @@ struct AppContext {
     std::unique_ptr<UciEngine> gameEngineWhite;
     std::unique_ptr<UciEngine> gameEngineBlack;
 
+    int engineDepthLimit = 0;
+    int engineThinkTimeMs = 0;
+
+    std::optional<Square> hintFrom;
+    std::optional<Square> hintTo;
+    std::chrono::steady_clock::time_point hintExpiresAt;
+
     GameRules rules;
     Settings settings;
     MenuNavState menu;
@@ -176,19 +184,37 @@ struct AppContext {
     std::vector<HistoryEntry> analysisHistory;
 
     bool analysisMenuFocused = false;
+    CursorList analysisList;
+    std::vector<HistoryEntry> analysisRedo;
+    std::vector<std::string> analysisInfoLines;
 
     std::string statusMessage;
 
     bool quitRequested = false;
 };
 
+inline std::vector<std::string> analysisActionLabels(const AppContext& ctx) {
+    std::vector<std::string> labels;
+    if (!ctx.analysisHistory.empty()) labels.push_back("Back");
+    if (!ctx.analysisRedo.empty()) labels.push_back("Forward");
+    labels.push_back("Evaluate");
+    labels.push_back("Load FEN");
+    labels.push_back("Load SAN");
+    labels.push_back("Exit");
+    return labels;
+}
+
 inline std::vector<std::string> gameActionLabels(const AppContext& ctx) {
     std::vector<std::string> labels;
-    if (!ctx.history.empty()) labels.push_back("Undo");
-    if (!ctx.redoStack.empty()) labels.push_back("Redo");
+    bool isEvE = (ctx.currentGameMode == GameMode::EvE);
+    if (!isEvE && !ctx.history.empty()) labels.push_back("Undo");
+    if (!isEvE && !ctx.redoStack.empty()) labels.push_back("Redo");
     if (ctx.result == GameResult::ONGOING) {
-        labels.push_back("Resign");
-        labels.push_back("Draw");
+        if (!isEvE) labels.push_back("Hint");
+        if (!isEvE) {
+            labels.push_back("Resign");
+            labels.push_back("Draw");
+        }
     }
     labels.push_back("New game");
     if (ctx.result != GameResult::ONGOING) labels.push_back("Exit");

@@ -1,6 +1,32 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p4] 2026-09-28
+
+### Added:
+- Analysis in-game: side menu with Back / Forward (step through the move history), Evaluate, Load FEN, Load SAN, Exit. Evaluate asks the default engine and shows its name, depth, evaluation and best move, and highlights the best move on the board. Evaluation is always shown from White's point of view.
+- `/eval` command (same as the Evaluate button).
+- Analysis entry screen from the main menu: Start position / Load FEN / Load SAN moves / Exit (previously it dropped straight into a blank board and FEN/SAN needed typed commands).
+- Hints: `/hint` command and a "Hint" button in the game menu, PvP and PvE only. The engine's suggested move lights up in a gold accent color derived from the theme (so it stays readable on any palette), then clears itself after 3 seconds.
+- Depth and Think time settings on the New Game screen. 0 = unlimited for that setting, either one can be used alone or both together. Saved between sessions. Applies to PvE/EvE moves, hints and Evaluate.
+- `buildin_engine/` folder at the project root with an empty subfolder for every platform: android_arm64, android_armv7, linux_arm64, linux_armv7, linux_riscv64, linux_x86_64, macos, windows_arm64, windows_x86_64. The program creates any missing ones on startup and picks the right one for the device.
+- The built-in engine becomes the default engine automatically when nothing else is chosen.
+- Help page now lists /eval, /hint, /s and /sendraw.
+
+### Changed:
+- Engine discovery now searches subfolders (up to two levels) inside `buildin_engine/<platform>/` and `engines/`, so a layout like `buildin_engine/android_arm64/stockfish/<executable>` works (needed for shipping Stockfish's source for GPLv3). Skips `src`, `scripts`, `wiki`, `tests` and hidden folders, and ignores docs and `.nnue` files.
+- Built-in binaries missing the execute permission (typical after unzipping or copying) get `chmod 755` automatically. Only inside `buildin_engine`, only for files over 1 MB with no extension or `.exe`.
+- EvE game menu: removed Undo, Redo, Resign, Draw (and Hint) since there is no human player.
+- Game Rules screen in EvE: removed "Show legal moves".
+- Version string is now `0.4.0-dev-phase4` everywhere (main menu, About).
+- When both Depth and Think time are 0, the engine gets a 5 second cap per move instead of searching forever (an unbounded UCI search never returns a move, which would hang the game). A status message says so when you set both to 0.
+
+### Fixed:
+- Moves loaded with `/isan` were saved without undo information, which would have corrupted the board on Back.
+- The board cursor was never drawn on the Analysis screen.
+- Analysis loaded from a finished game had no undo data for its moves.
+- Engine option lists queried through the `uci` handshake were forgotten on every rescan; they are now kept.
+
 ## [0.4.0.p3] 2026-09-27
 
 ### Fixed:

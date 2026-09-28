@@ -89,7 +89,8 @@ void pumpEngineTurn(AppContext& ctx) {
         if (!engine->alive()) { disconnect("engine disconnected"); return; }
         engine->setPosition(ctx.board.toFEN());
         SearchLimits limits;
-        limits.depth = 15;
+        limits.depth = ctx.engineDepthLimit;
+        limits.movetimeMs = ctx.engineThinkTimeMs;
         engine->startSearch(limits);
         return;
     }
@@ -180,8 +181,8 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
             ctx.menu.modeBarIndex = -1;
             break;
         case MainMenuItem::Analysis:
-            router.tryHandle("/a", ctx, outcome);
-            ctx.statusMessage = outcome.message;
+            ctx.menu.subScreen = MenuSubScreen::AnalysisSetup;
+            ctx.menu.analysisSetupList.index = 0;
             break;
         case MainMenuItem::Theme:
             ctx.menu.subScreen = MenuSubScreen::Theme;
@@ -265,6 +266,25 @@ void openEnginePicker(AppContext& ctx, EngineSettingsOverlay::PickTarget target)
     ctx.engineSettingsUi.pickTarget = target;
 }
 
+void editEngineLimit(AppContext& ctx, bool isDepth) {
+    ctx.menu.themeEditingField = true;
+    ui::BoardHighlights noHighlights; Board dummy;
+    ui::renderFrame(ctx, dummy, noHighlights);
+    std::cout << (isDepth ? " Depth (0 = unlimited): " : " Think time in ms (0 = unlimited): ") << std::flush;
+    input::LineInput line = input::readLine();
+    ctx.menu.themeEditingField = false;
+    if (line.cancelled || line.text.empty()) return;
+    try {
+        int v = std::stoi(line.text);
+        if (v < 0) { ctx.statusMessage = "Must be 0 or more."; return; }
+        if (isDepth) ctx.engineDepthLimit = v; else ctx.engineThinkTimeMs = v;
+        saveEngineLimits(ctx.engineDepthLimit, ctx.engineThinkTimeMs);
+        ctx.statusMessage = (ctx.engineDepthLimit == 0 && ctx.engineThinkTimeMs == 0)
+            ? "Both unlimited: engines fall back to 5 seconds per move so a game can't hang."
+            : std::string(isDepth ? "Depth" : "Think time") + " updated.";
+    } catch (...) { ctx.statusMessage = "Not a number."; }
+}
+
 void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
     CommandOutcome outcome;
@@ -290,7 +310,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         return;
     }
 
-    std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
+    std::vector<std::string> items = {"Play", "Game rules", "Edit board", "Depth", "Think time"};
     if (ctx.menu.modeSelection == GameMode::PvP) items.push_back("Flip board");
     if (ctx.menu.modeSelection == GameMode::PvE) { items.push_back("Choose engine"); items.push_back("Play as"); }
     if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
@@ -328,6 +348,8 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         ctx.state = AppState::InEditor;
         ctx.menu.subScreen = MenuSubScreen::None;
         ctx.statusMessage = "Editor opened.";
+    } else if (item == "Depth" || item == "Think time") {
+        editEngineLimit(ctx, item == "Depth");
     } else if (item == "Flip board") {
         ctx.autoFlipForMover = !ctx.autoFlipForMover;
         ctx.statusMessage = std::string("Flip board: ") + (ctx.autoFlipForMover ? "on" : "off");
@@ -692,11 +714,18 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
 }
 
 void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
+    bool hasLegalMovesRow = (ctx.menu.modeSelection != GameMode::EvE);
+    int itemCount = hasLegalMovesRow ? 6 : 5;
+
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::ModeSelect; return; }
-    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, 6); return; }
-    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, 6); return; }
+    if (kp.key == Key::Up)   { ctx.menu.gameRulesList.move(-1, itemCount); return; }
+    if (kp.key == Key::Down) { ctx.menu.gameRulesList.move(1, itemCount); return; }
     if (kp.key != Key::Enter) return;
-    switch (ctx.menu.gameRulesList.index) {
+
+    int idx = ctx.menu.gameRulesList.index;
+    if (!hasLegalMovesRow) idx += 1;
+
+    switch (idx) {
         case 0: ctx.rules.showLegalMoves = !ctx.rules.showLegalMoves; break;
         case 1: ctx.rules.showAllLegalMoves = !ctx.rules.showAllLegalMoves; break;
         case 2: ctx.rules.fiftyMoveRule = !ctx.rules.fiftyMoveRule; break;
@@ -846,6 +875,9 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
             redoLastMove(ctx);
             ctx.statusMessage = "Move redone.";
             ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
+        } else if (item == "Hint") {
+            router.tryHandle("/hint", ctx, outcome);
+            ctx.statusMessage = outcome.message;
         } else if (item == "Resign") {
             router.tryHandle("/r", ctx, outcome);
             ctx.statusMessage = outcome.message;
@@ -1048,14 +1080,104 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
     }
 }
 
+std::string promptLine(AppContext& ctx, const std::string& prompt, bool& cancelled) {
+    ctx.menu.themeEditingField = true;
+    ui::BoardHighlights noHighlights; Board dummy;
+    ui::renderFrame(ctx, dummy, noHighlights);
+    std::cout << " " << prompt << ": " << std::flush;
+    input::LineInput line = input::readLine();
+    ctx.menu.themeEditingField = false;
+    cancelled = line.cancelled || line.text.empty();
+    return line.text;
+}
+
+void rebuildAnalysisAfterStep(AppContext& ctx) {
+    ctx.hintFrom.reset();
+    ctx.hintTo.reset();
+    ctx.analysisInfoLines.clear();
+}
+
+void analysisBack(AppContext& ctx) {
+    if (ctx.analysisHistory.empty()) return;
+    HistoryEntry entry = ctx.analysisHistory.back();
+    ctx.analysisHistory.pop_back();
+    ctx.analysisBoard.unmakeMove(entry.undo);
+    ctx.analysisRedo.push_back(entry);
+    rebuildAnalysisAfterStep(ctx);
+}
+
+void analysisForward(AppContext& ctx) {
+    if (ctx.analysisRedo.empty()) return;
+    HistoryEntry entry = ctx.analysisRedo.back();
+    ctx.analysisRedo.pop_back();
+    UndoInfo undo;
+    ctx.analysisBoard.makeMove(entry.move, undo);
+    ctx.analysisHistory.push_back(HistoryEntry{entry.move, entry.san, entry.movedBy, undo});
+    rebuildAnalysisAfterStep(ctx);
+}
+
+void loadIntoAnalysis(AppContext& ctx, CommandRouter& router, bool isFen) {
+    bool cancelled = false;
+    std::string text = promptLine(ctx, isFen ? "FEN" : "Moves (SAN, e.g. e4 e5 Nf3)", cancelled);
+    if (cancelled) return;
+    CommandOutcome outcome;
+    if (ctx.state != AppState::InAnalysis) router.tryHandle("/a", ctx, outcome);
+    router.tryHandle(std::string(isFen ? "/ifen " : "/isan ") + text, ctx, outcome);
+    ctx.statusMessage = outcome.message;
+}
+
+void handleAnalysisSetupKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
+    if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::None; return; }
+    if (kp.key == Key::Up)   { ctx.menu.analysisSetupList.move(-1, 4); return; }
+    if (kp.key == Key::Down) { ctx.menu.analysisSetupList.move(1, 4); return; }
+    if (kp.key != Key::Enter) return;
+    CommandOutcome outcome;
+    switch (ctx.menu.analysisSetupList.index) {
+        case 0:
+            router.tryHandle("/a", ctx, outcome);
+            ctx.statusMessage = outcome.message;
+            ctx.menu.subScreen = MenuSubScreen::None;
+            break;
+        case 1:
+        case 2: {
+            bool isFen = (ctx.menu.analysisSetupList.index == 1);
+            loadIntoAnalysis(ctx, router, isFen);
+            if (ctx.state == AppState::InAnalysis) ctx.menu.subScreen = MenuSubScreen::None;
+            break;
+        }
+        case 3: ctx.menu.subScreen = MenuSubScreen::None; break;
+    }
+}
+
 void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     if (ctx.analysisMenuFocused) {
+        std::vector<std::string> labels = analysisActionLabels(ctx);
+        int itemCount = static_cast<int>(labels.size());
+        ctx.analysisList.index = std::min(ctx.analysisList.index, itemCount - 1);
+        if (kp.key == Key::Up)   { ctx.analysisList.move(-1, itemCount); return; }
+        if (kp.key == Key::Down) { ctx.analysisList.move(1, itemCount); return; }
         if (kp.key == Key::Left || kp.key == Key::Escape) { ctx.analysisMenuFocused = false; return; }
         if (kp.key != Key::Enter) return;
+
+        const std::string item = labels[ctx.analysisList.index];
         CommandOutcome outcome;
-        router.tryHandle("/exit", ctx, outcome);
-        ctx.statusMessage = outcome.message;
-        ctx.analysisMenuFocused = false;
+        if (item == "Back") {
+            analysisBack(ctx);
+        } else if (item == "Forward") {
+            analysisForward(ctx);
+        } else if (item == "Evaluate") {
+            router.tryHandle("/eval", ctx, outcome);
+            ctx.statusMessage = outcome.message;
+        } else if (item == "Load FEN") {
+            loadIntoAnalysis(ctx, router, true);
+        } else if (item == "Load SAN") {
+            loadIntoAnalysis(ctx, router, false);
+        } else if (item == "Exit") {
+            router.tryHandle("/exit", ctx, outcome);
+            ctx.statusMessage = outcome.message;
+            ctx.analysisMenuFocused = false;
+        }
+        ctx.analysisList.index = std::min(ctx.analysisList.index, static_cast<int>(analysisActionLabels(ctx).size()) - 1);
         return;
     }
     if (kp.key == Key::Right && fileOf(ctx.cursorSquare) == 7) { ctx.analysisMenuFocused = true; return; }
@@ -1072,6 +1194,7 @@ int main(int argc, char** argv) {
     CommandRouter router;
     loadSettings(ctx.settings);
     ctx.engineManager.init(argc > 0 ? argv[0] : "");
+    loadEngineLimits(ctx.engineDepthLimit, ctx.engineThinkTimeMs);
 
     {
     ScreenGuard screenGuard;
@@ -1092,6 +1215,11 @@ int main(int argc, char** argv) {
 
         pumpEngineTurn(ctx);
 
+        if (ctx.hintFrom.has_value() && std::chrono::steady_clock::now() >= ctx.hintExpiresAt) {
+            ctx.hintFrom.reset();
+            ctx.hintTo.reset();
+        }
+
         if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
             legalMoves = ctx.board.generateLegalMoves();
             annotateCheckFlags(ctx.board, legalMoves);
@@ -1102,6 +1230,8 @@ int main(int argc, char** argv) {
             }
             inCheck = ctx.board.isInCheck(ctx.board.sideToMove());
             if (inCheck) highlights.checkSquare = ctx.board.kingSquare(ctx.board.sideToMove());
+            highlights.hintFrom = ctx.hintFrom;
+            highlights.hintTo = ctx.hintTo;
 
             if (ctx.selectedSquare.has_value()) {
                 if (ctx.rules.showLegalMoves) {
@@ -1135,6 +1265,9 @@ int main(int argc, char** argv) {
             if (ctx.analysisBoard.isInCheck(ctx.analysisBoard.sideToMove())) {
                 highlights.checkSquare = ctx.analysisBoard.kingSquare(ctx.analysisBoard.sideToMove());
             }
+            highlights.hintFrom = ctx.hintFrom;
+            highlights.hintTo = ctx.hintTo;
+            if (!ctx.analysisMenuFocused) highlights.cursorSquare = ctx.cursorSquare;
         }
 
         bool inThemeScreen = (ctx.state == AppState::MainMenu && ctx.menu.subScreen == MenuSubScreen::Theme
@@ -1161,7 +1294,8 @@ int main(int argc, char** argv) {
             engineTurnActive = (mover == Color::WHITE) ? (ctx.gameEngineWhite != nullptr)
                                                         : (ctx.gameEngineBlack != nullptr);
         }
-        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive) ? 30 : -1);
+        bool hintActive = ctx.hintFrom.has_value();
+        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive || hintActive) ? 30 : -1);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
 
@@ -1191,6 +1325,7 @@ int main(int argc, char** argv) {
                 case MenuSubScreen::GameRules:  handleGameRulesKey(ctx, kp); break;
                 case MenuSubScreen::Help:       handleTextPageKey(ctx, kp, content::helpLines().size()); break;
                 case MenuSubScreen::About:      handleAboutKey(ctx, kp); break;
+                case MenuSubScreen::AnalysisSetup: handleAnalysisSetupKey(ctx, router, kp); break;
                 case MenuSubScreen::License:    handleLicenseKey(ctx, kp, content::loadLicenseLines(ctx.engineManager.exeDirectory()).size()); break;
             }
             continue;

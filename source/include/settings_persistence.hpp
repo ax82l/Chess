@@ -39,6 +39,9 @@ bool saveEngineOptionValue(const std::string& engineId, const std::string& optio
 
 bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds);
 
+bool loadEngineLimits(int& depth, int& thinkTimeMs);
+bool saveEngineLimits(int depth, int thinkTimeMs);
+
 std::string loadDefaultEngineId();
 bool saveDefaultEngineId(const std::string& engineId);
 

@@ -59,7 +59,7 @@ private:
     std::vector<EngineInfo> engines_;
     std::string defaultEngineId_;
 
-    void scanFolder(const std::string& folder, bool builtin);
+    void scanFolder(const std::string& folder, bool builtin, int depth = 0);
 };
 
 }

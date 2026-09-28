@@ -21,6 +21,7 @@
 #include "color_theme.hpp"
 #include <cstdlib>
 #include <fstream>
+#include <algorithm>
 #include <sstream>
 #include <map>
 #include <set>
@@ -160,6 +161,25 @@ bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
         ++it;
     }
     if (!changed) return true;
+    return writeAll(values);
+}
+
+bool loadEngineLimits(int& depth, int& thinkTimeMs) {
+    KV values = readAll();
+    auto d = values.find("engine_depth_limit");
+    auto t = values.find("engine_think_time_ms");
+    if (d == values.end() && t == values.end()) return false;
+    try {
+        if (d != values.end()) depth = std::max(0, std::stoi(d->second));
+        if (t != values.end()) thinkTimeMs = std::max(0, std::stoi(t->second));
+    } catch (...) { return false; }
+    return true;
+}
+
+bool saveEngineLimits(int depth, int thinkTimeMs) {
+    KV values = readAll();
+    values["engine_depth_limit"] = std::to_string(depth);
+    values["engine_think_time_ms"] = std::to_string(thinkTimeMs);
     return writeAll(values);
 }
 
