@@ -239,19 +239,6 @@ void EngineManager::queryAll() {
     }
 }
 
-EngineGameSettings EngineManager::gameSettings(const std::string& id) const {
-    auto it = gameSettingsCache_.find(id);
-    if (it != gameSettingsCache_.end()) return it->second;
-    EngineGameSettings loaded = loadEngineGameSettings(id);
-    gameSettingsCache_[id] = loaded;
-    return loaded;
-}
-
-void EngineManager::setGameSettings(const std::string& id, const EngineGameSettings& settings) {
-    gameSettingsCache_[id] = settings;
-    saveEngineGameSettings(id, settings);
-}
-
 EngineInfo* EngineManager::find(const std::string& id) {
     for (auto& e : engines_) if (e.id == id) return &e;
     return nullptr;

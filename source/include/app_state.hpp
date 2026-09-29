@@ -49,6 +49,12 @@ struct GameRules {
     bool showAllLegalMoves = false;
 
     bool fiftyMoveRule = true;
+
+    bool threefoldRepetition = true;
+
+    // PvP / PvE only (EvE never shows Hint/Undo/Redo regardless of these).
+    bool hintsEnabled = true;
+    bool undoRedoEnabled = true;
 };
 
 struct Settings {

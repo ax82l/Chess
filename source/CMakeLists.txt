@@ -24,7 +24,15 @@ add_executable(chess_tui
     src/process_pipe.cpp
     src/uci_engine.cpp
     src/engine_manager.cpp
+    src/engine_slots.cpp
     src/content_text.cpp
+    src/game_actions.cpp
+    src/menu_ui.cpp
+    src/settings_overlay.cpp
+    src/game_screen.cpp
+    src/analysis.cpp
+    src/theme_preview.cpp
+    src/ui_prompts.cpp
 )
 
 target_include_directories(chess_tui PRIVATE include)

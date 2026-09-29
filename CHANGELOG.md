@@ -1,6 +1,29 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p6] 2026-09-29
+
+### Added:
+- **Threefold repetition**: new game rule (on by default), toggleable from Game Rules. Detected via `Board::positionKey()` (pieces + side to move + castling rights + en passant, independent of the move counters), tracked across undo/redo.
+- **Hints and Undo/Redo are now Game Rules** (PvP/PvE only, on by default). Turning one off removes the matching button from the in-game menu.
+- Analysis board is now interactive: select a piece and a destination with the cursor and Enter, exactly like the game screen. Previously the only way to add a move in Analysis was the `/isan` command.
+- Analysis evaluations are now cached per ply, so stepping Back and Forward across a position you already evaluated shows the cached result instead of clearing it.
+- Analysis gets its own engine slot ("Choose engine" in the Analysis menu), independent of the PvE/EvE engines.
+- Per-slot engine settings: Depth, Think time and Show engine info now live inside the engine picker itself (PvE opponent / EvE White / EvE Black / Analysis), and are independent per slot — picking the same engine for two different roles no longer means they share settings.
+- `/gm threefold_repetition|hints_enabled|undo_redo_enabled <true|false>`.
+
+### Changed:
+- **Large refactor**: `main.cpp` (previously ~1450 lines) split into `game_actions`, `menu_ui`, `settings_overlay`, `game_screen`, `analysis`, `theme_preview`, `ui_prompts` and `engine_slots`, grouped by responsibility. `main.cpp` is now just process setup and the top-level key-dispatch loop.
+- The `/` command line now stays open across commands (only Escape/Ctrl+C closes it) instead of closing after every single command.
+- Default theme colors: Square (light) `#2A303E`, Square (dark) `#818A9B`.
+- The New Game screen no longer shows Depth/Think time/Engine info directly — they moved into the engine picker (see Added).
+- Game Rules screen and its key handling now share one list (`gameRulesRows`) instead of computing the row count/order in two separate places.
+- Engine option changes (Hash, Threads, ...) now propagate to whichever live session — default, PvE, EvE White/Black, or Analysis — happens to be running that engine, not just the "active" session.
+
+### Fixed:
+- **The UI never trusted the engine's move.** `/hint` and `/eval` (and PvE/EvE game moves) now validate the engine's suggested move against the position's real legal moves before using it; an illegal or garbled suggestion is reported and ignored instead of being played or highlighted.
+- Removed a dead "Analysis engine: none" block that could never actually render (its trigger flag was never set).
+
 ## [0.4.0.p5] 2026-09-28
 
 ### Added:

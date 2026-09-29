@@ -19,6 +19,8 @@
   */
 #include "terminal_ui.hpp"
 #include "content_text.hpp"
+#include "engine_slots.hpp"
+#include "settings_overlay.hpp"
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -104,21 +106,14 @@ namespace {
 
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
         std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
-        if (mode != GameMode::EvE) {
-            items.push_back("Depth (for hints): " + (ctx.engineDepthLimit == 0 ? std::string("unlimited") : std::to_string(ctx.engineDepthLimit)));
-            items.push_back("Think time (for hints): " + (ctx.engineThinkTimeMs == 0 ? std::string("unlimited") : std::to_string(ctx.engineThinkTimeMs) + " ms"));
-        }
         if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
         if (mode == GameMode::PvE) {
             std::string engineLabel = "Choose engine";
-            bool info = false;
             if (const EngineInfo* e = ctx.engineManager.find(ctx.pveEngineId)) {
                 engineLabel = "Engine: " + (e->queried ? e->displayName : e->id);
-                info = ctx.engineManager.gameSettings(e->id).showInfo;
             }
             items.push_back(engineLabel);
             items.push_back(std::string("Play as: ") + (ctx.pveHumanIsWhite ? "White" : "Black"));
-            items.push_back("Engine info: " + colorizeState(info));
         }
         if (mode == GameMode::EvE) {
             std::string w = "White engine", b = "Black engine";
@@ -265,12 +260,13 @@ namespace {
 
     void renderSettingsScreen(const AppContext& ctx, std::ostringstream& out) {
         const auto& ui_ = ctx.engineSettingsUi;
+        using PickTarget = EngineSettingsOverlay::PickTarget;
         if (ui_.pane == EngineSettingsPane::EngineList) {
-            using PickTarget = EngineSettingsOverlay::PickTarget;
             switch (ui_.pickTarget) {
                 case PickTarget::PveOpponent: out << " Choose an engine to play against\n\n"; break;
                 case PickTarget::EveWhite:    out << " Choose White's engine\n\n"; break;
                 case PickTarget::EveBlack:    out << " Choose Black's engine\n\n"; break;
+                case PickTarget::Analysis:    out << " Choose the Analysis engine\n\n"; break;
                 default:                      out << " Engine Settings\n\n"; break;
             }
             const auto& engines = ctx.engineManager.engines();
@@ -311,10 +307,11 @@ namespace {
                 out << " This engine advertises no configurable UCI options.\n\n";
             }
             auto values = ctx.engineManager.optionValuesFor(engine->id);
-            EngineGameSettings gs = ctx.engineManager.gameSettings(engine->id);
+            EngineSlot slot = slotForPickTarget(ui_.pickTarget);
+            EngineGameSettings gs = loadSlotSettings(slot);
             std::vector<std::string> specialLabels = {
-                "Depth: " + (gs.depth == 0 ? std::string("unlimited") : std::to_string(gs.depth)),
-                "Think time: " + (gs.thinkTimeMs == 0 ? std::string("unlimited") : std::to_string(gs.thinkTimeMs) + " ms"),
+                "Depth (" + engineSlotLabel(slot) + "): " + (gs.depth == 0 ? std::string("unlimited") : std::to_string(gs.depth)),
+                "Think time (" + engineSlotLabel(slot) + "): " + (gs.thinkTimeMs == 0 ? std::string("unlimited") : std::to_string(gs.thinkTimeMs) + " ms"),
                 "Show engine info: " + colorizeState(gs.showInfo)
             };
             int row = 0;
@@ -349,8 +346,13 @@ namespace {
                 row++;
             }
             bool onDefault = (row == ui_.optionList.index);
-            std::string defLabel = (engine->id == ctx.engineManager.defaultEngineId())
-                ? "Default engine (this one)" : "Set as default engine";
+            std::string defLabel;
+            if (ui_.pickTarget != PickTarget::None) {
+                defLabel = "Select this engine for " + engineSlotLabel(slot);
+            } else {
+                defLabel = (engine->id == ctx.engineManager.defaultEngineId())
+                    ? "Default engine (this one)" : "Set as default engine";
+            }
             out << (onDefault ? "  > " : "    ") << (onDefault ? BOLD : "") << defLabel << (onDefault ? RESET : "") << "\n";
             row++;
             bool onBack = (row == ui_.optionList.index);
@@ -360,14 +362,19 @@ namespace {
 
     std::vector<std::string> gameRulesLabels(const AppContext& ctx) {
         std::vector<std::string> labels;
-        if (ctx.menu.modeSelection != GameMode::EvE) {
-            labels.push_back("Show legal moves: " + colorizeState(ctx.rules.showLegalMoves));
+        for (GameRuleRow row : gameRulesRows(ctx.menu.modeSelection)) {
+            switch (row) {
+                case GameRuleRow::ShowLegalMoves:    labels.push_back("Show legal moves: " + colorizeState(ctx.rules.showLegalMoves)); break;
+                case GameRuleRow::ShowAllLegalMoves: labels.push_back("Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves)); break;
+                case GameRuleRow::FiftyMove:         labels.push_back("Fifty-move rule: " + colorizeState(ctx.rules.fiftyMoveRule)); break;
+                case GameRuleRow::Threefold:         labels.push_back("Threefold repetition: " + colorizeState(ctx.rules.threefoldRepetition)); break;
+                case GameRuleRow::Hints:             labels.push_back("Hints: " + colorizeState(ctx.rules.hintsEnabled)); break;
+                case GameRuleRow::UndoRedo:          labels.push_back("Undo/Redo: " + colorizeState(ctx.rules.undoRedoEnabled)); break;
+                case GameRuleRow::Save:              labels.push_back("Save rules"); break;
+                case GameRuleRow::Load:              labels.push_back("Load rules"); break;
+                case GameRuleRow::Exit:              labels.push_back("Exit"); break;
+            }
         }
-        labels.push_back("Show all legal moves: " + colorizeState(ctx.rules.showAllLegalMoves));
-        labels.push_back("Fifty-move rule: " + colorizeState(ctx.rules.fiftyMoveRule));
-        labels.push_back("Save rules");
-        labels.push_back("Load rules");
-        labels.push_back("Exit");
         return labels;
     }
 
@@ -519,18 +526,15 @@ namespace {
         std::vector<std::vector<std::string>> infoBlocks;
         if (ctx.currentGameMode != GameMode::PvP) {
             auto addBlock = [&](const std::unique_ptr<UciEngine>& engine, const std::string& side, bool isBlack) {
-                if (!engine || !ctx.engineManager.gameSettings(engine->info().id).showInfo) return;
+                if (!engine) return;
+                EngineSlot slot = (ctx.currentGameMode == GameMode::EvE)
+                    ? (isBlack ? EngineSlot::EveBlack : EngineSlot::EveWhite)
+                    : EngineSlot::Pve;
+                if (!loadSlotSettings(slot).showInfo) return;
                 infoBlocks.push_back(engineInfoBlock(side, *engine, isBlack));
             };
             addBlock(ctx.gameEngineWhite, "White", false);
             addBlock(ctx.gameEngineBlack, "Black", true);
-        }
-        if (ctx.analysisEngineSelected) {
-            panel.push_back("");
-            panel.push_back("Analysis engine: none");
-            panel.push_back("Depth: -");
-            panel.push_back("Eval: --");
-            panel.push_back("[--------------------]");
         }
 
         drawBoardGrid(ctx, board, hl, out, panel);
@@ -609,6 +613,10 @@ namespace {
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = ctx.analysisMenuFocused && ctx.analysisList.index == static_cast<int>(i);
             panel.push_back((selected ? "> " : "  ") + labels[i]);
+        }
+        if (!ctx.analysisHistory.empty()) {
+            panel.push_back("");
+            panel.push_back("Ply " + std::to_string(ctx.analysisHistory.size()) + ": " + ctx.analysisHistory.back().san);
         }
         if (!ctx.analysisInfoLines.empty()) {
             panel.push_back("");

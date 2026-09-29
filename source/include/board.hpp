@@ -75,6 +75,11 @@ public:
     int fullmoveNumber() const { return fullmoveNumber_; }
     int halfmoveClock() const { return halfmoveClock_; }
 
+    // Key used for threefold-repetition detection: pieces + side to move +
+    // castling rights + en-passant square. Deliberately excludes the
+    // halfmove/fullmove counters, which are irrelevant to repetition.
+    std::string positionKey() const;
+
 private:
     std::array<Piece, 64> squares_{};
     Color sideToMove_ = Color::WHITE;

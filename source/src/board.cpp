@@ -96,6 +96,24 @@ std::string Board::toFEN() const {
     return out.str();
 }
 
+std::string Board::positionKey() const {
+    std::string key;
+    key.reserve(64 + 8);
+    for (Square sq = 0; sq < 64; sq++) {
+        Piece p = squares_[sq];
+        if (p.isEmpty()) { key += '.'; continue; }
+        char c = pieceToChar(p.type);
+        key += (char)(p.color == Color::WHITE ? toupper(c) : tolower(c));
+    }
+    key += (sideToMove_ == Color::WHITE) ? 'w' : 'b';
+    key += castleWK_ ? 'K' : '-';
+    key += castleWQ_ ? 'Q' : '-';
+    key += castleBK_ ? 'k' : '-';
+    key += castleBQ_ ? 'q' : '-';
+    key += (enPassantSquare_ == NO_SQUARE) ? "--" : squareToString(enPassantSquare_);
+    return key;
+}
+
 Square Board::kingSquare(Color color) const {
     for (Square sq = 0; sq < 64; sq++) {
         const Piece& p = squares_[sq];

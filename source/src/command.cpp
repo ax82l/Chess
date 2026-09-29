@@ -23,6 +23,10 @@
 #include "notation.hpp"
 #include "settings_persistence.hpp"
 #include "uci_engine.hpp"
+#include "engine_slots.hpp"
+#include "game_actions.hpp"
+#include "analysis.hpp"
+#include "settings_overlay.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -68,30 +72,7 @@ namespace {
     }
 
     bool ensureActiveEngineSession(AppContext& ctx, std::string& error) {
-        if (ctx.activeEngineSession && ctx.activeEngineSession->alive()) return true;
-        ctx.activeEngineSession.reset();
-
-        std::string id = ctx.engineManager.defaultEngineId();
-        if (id.empty()) {
-            error = "No default engine is set. Open Engine Settings (/s) and pick one.";
-            return false;
-        }
-        EngineInfo* found = ctx.engineManager.find(id);
-        if (!found) {
-            error = "The default engine is no longer available. Open Engine Settings (/s) to pick another.";
-            return false;
-        }
-
-        auto engine = std::make_unique<UciEngine>(*found);
-        if (!engine->connect()) {
-            error = "Couldn't start '" + found->displayName + "': " + engine->lastError();
-            return false;
-        }
-        for (const auto& [optName, value] : ctx.engineManager.optionValuesFor(id)) {
-            engine->setOption(optName, value);
-        }
-        ctx.activeEngineSession = std::move(engine);
-        return true;
+        return ensureDefaultEngineSession(ctx, error);
     }
 
     CommandOutcome applyMoveSequence(Board& board, std::vector<HistoryEntry>& history,
@@ -137,6 +118,7 @@ CommandRouter::CommandRouter() {
             ctx.board = ctx.editorBoard;
             ctx.history.clear();
             ctx.redoStack.clear();
+            resetRepetitionHistory(ctx);
             ctx.result = GameResult::ONGOING;
             ctx.resultReason.clear();
             ctx.selectedSquare.reset();
@@ -227,6 +209,7 @@ CommandRouter::CommandRouter() {
             ctx.analysisHistory.clear();
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
+            ctx.analysisEvalCache.clear();
             ctx.analysisHintFrom.reset();
             ctx.analysisHintTo.reset();
             return {true, "Analysis position updated."};
@@ -259,6 +242,7 @@ CommandRouter::CommandRouter() {
             if (args.empty()) return {false, "Usage: /isan e4 e5 Nf3 ..."};
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
+            ctx.analysisEvalCache.clear();
             ctx.analysisHintFrom.reset();
             ctx.analysisHintTo.reset();
             return applyMoveSequence(ctx.analysisBoard, ctx.analysisHistory, args);
@@ -268,7 +252,7 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "gm", {},
         "/gm <rule> <value>",
-        "Set a game rule: show_legal_moves, show_all_legal_moves, or fifty_move_rule, each <true|false>.",
+        "Set a game rule: show_legal_moves, show_all_legal_moves, fifty_move_rule, threefold_repetition, hints_enabled, undo_redo_enabled — each <true|false>.",
         false, {AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.size() != 2) {
@@ -294,6 +278,21 @@ CommandRouter::CommandRouter() {
                 ctx.rules.fiftyMoveRule = value;
                 return {true, std::string("fifty_move_rule set to ") + (value ? "true" : "false") + "."};
             }
+            if (rule == "threefold_repetition") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for threefold_repetition."};
+                ctx.rules.threefoldRepetition = value;
+                return {true, std::string("threefold_repetition set to ") + (value ? "true" : "false") + "."};
+            }
+            if (rule == "hints_enabled") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for hints_enabled."};
+                ctx.rules.hintsEnabled = value;
+                return {true, std::string("hints_enabled set to ") + (value ? "true" : "false") + "."};
+            }
+            if (rule == "undo_redo_enabled") {
+                if (!parseBool(args[1], value)) return {false, "Expected true/false for undo_redo_enabled."};
+                ctx.rules.undoRedoEnabled = value;
+                return {true, std::string("undo_redo_enabled set to ") + (value ? "true" : "false") + "."};
+            }
             return {false, "Unknown rule: '" + args[0] + "'."};
         }
     });
@@ -307,11 +306,7 @@ CommandRouter::CommandRouter() {
             if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP) {
                 return {false, "/s is disabled during a PvE/EvE game — the engine is busy playing."};
             }
-            ctx.engineManager.rescan();
-            ctx.settingsOpen = true;
-            ctx.engineSettingsUi.pane = EngineSettingsPane::EngineList;
-            ctx.engineSettingsUi.engineList.index = 0;
-            ctx.engineSettingsUi.pickTarget = EngineSettingsOverlay::PickTarget::None;
+            openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::None);
             return {true, "Engine settings opened."};
         }
     });
@@ -344,75 +339,20 @@ CommandRouter::CommandRouter() {
     registerCommand({
         "eval", {},
         "/eval",
-        "Asks the default engine to evaluate the analysis position and highlights its best move.",
+        "Asks the Analysis engine to evaluate the position and highlights its best move.",
         false, {AppState::InAnalysis},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            std::string error;
-            if (!ensureActiveEngineSession(ctx, error)) return {false, error};
-            ctx.activeEngineSession->setPosition(ctx.analysisBoard.toFEN());
-            SearchLimits limits;
-            limits.depth = ctx.engineDepthLimit;
-            limits.movetimeMs = ctx.engineThinkTimeMs;
-            EngineResult result = ctx.activeEngineSession->search(limits);
-            if (!ctx.activeEngineSession->alive()) {
-                ctx.activeEngineSession.reset();
-                return {false, "Engine disconnected during evaluation."};
-            }
-            bool blackToMove = (ctx.analysisBoard.sideToMove() == Color::BLACK);
-            std::ostringstream evalText;
-            if (result.scoreMate) {
-                int m = blackToMove ? -*result.scoreMate : *result.scoreMate;
-                evalText << "Eval: mate in " << m;
-            } else if (result.scoreCp) {
-                double cp = blackToMove ? -*result.scoreCp : *result.scoreCp;
-                evalText << "Eval: " << (cp >= 0 ? "+" : "") << std::fixed << std::setprecision(2) << cp;
-            } else {
-                evalText << "Eval: --";
-            }
-            ctx.analysisInfoLines.clear();
-            ctx.analysisInfoLines.push_back(ctx.activeEngineSession->name());
-            ctx.analysisInfoLines.push_back("Depth: " + std::to_string(result.depthReached));
-            ctx.analysisInfoLines.push_back(evalText.str());
-            if (result.bestMoveUci.size() >= 4) {
-                ctx.analysisInfoLines.push_back("Best: " + result.bestMoveUci);
-                ctx.analysisHintFrom = squareFromString(result.bestMoveUci.substr(0, 2));
-                ctx.analysisHintTo = squareFromString(result.bestMoveUci.substr(2, 2));
-            }
-            return {true, evalText.str()};
+            return runAnalysisEval(ctx);
         }
     });
 
     registerCommand({
         "hint", {},
         "/hint",
-        "Asks the default engine for a move in the current position and highlights it on the board for a few seconds. PvP/PvE only.",
+        "Asks an engine for a move in the current position and highlights it on the board for a few seconds. PvP/PvE only.",
         false, {AppState::InGame},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
-            if (ctx.currentGameMode == GameMode::EvE) return {false, "Hints aren't available in EvE — there's no one to hint."};
-            if (ctx.result != GameResult::ONGOING) return {false, "The game is already over."};
-
-            std::string error;
-            if (!ensureActiveEngineSession(ctx, error)) return {false, error};
-
-            ctx.activeEngineSession->setPosition(ctx.board.toFEN());
-            SearchLimits limits;
-            limits.depth = ctx.engineDepthLimit;
-            limits.movetimeMs = ctx.engineThinkTimeMs;
-            EngineResult result = ctx.activeEngineSession->search(limits);
-
-            if (!ctx.activeEngineSession->alive()) {
-                ctx.activeEngineSession.reset();
-                return {false, "Engine disconnected while thinking of a hint."};
-            }
-            if (result.bestMoveUci.size() < 4) return {false, "Engine didn't return a usable move."};
-
-            Square from = squareFromString(result.bestMoveUci.substr(0, 2));
-            Square to = squareFromString(result.bestMoveUci.substr(2, 2));
-            ctx.hintFrom = from;
-            ctx.hintTo = to;
-            ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-            ctx.selectedSquare.reset();
-            return {true, "Hint: " + squareToString(from) + squareToString(to)};
+            return runHint(ctx);
         }
     });
 
@@ -554,6 +494,7 @@ CommandRouter::CommandRouter() {
             }
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
+            ctx.analysisEvalCache.clear();
             ctx.analysisHintFrom.reset();
             ctx.analysisHintTo.reset();
             ctx.analysisList.index = 0;

@@ -20,6 +20,7 @@
 #pragma once
 #include <string>
 #include <vector>
+#include <map>
 #include <optional>
 #include <chrono>
 #include "board.hpp"
@@ -98,7 +99,7 @@ struct EngineSettingsOverlay {
     CursorList optionList;
     std::string openEngineId;
 
-    enum class PickTarget { None, PveOpponent, EveWhite, EveBlack };
+    enum class PickTarget { None, PveOpponent, EveWhite, EveBlack, Analysis };
     PickTarget pickTarget = PickTarget::None;
 };
 
@@ -157,8 +158,10 @@ struct AppContext {
     std::unique_ptr<UciEngine> gameEngineWhite;
     std::unique_ptr<UciEngine> gameEngineBlack;
 
-    int engineDepthLimit = 0;
-    int engineThinkTimeMs = 0;
+    // Repetition keys, one per ply already played (index 0 = the position
+    // before any moves). Mirrors ctx.history/redoStack so it stays correct
+    // across undo/redo.
+    std::vector<std::string> repetitionKeys;
 
     std::optional<Square> analysisHintFrom;
     std::optional<Square> analysisHintTo;
@@ -181,7 +184,8 @@ struct AppContext {
     EditorPalette editorPalette;
     EditorCastlingScreen editorCastling;
 
-    bool analysisEngineSelected = false;
+    std::string analysisEngineId;
+    std::unique_ptr<UciEngine> analysisEngineSession;
 
     Board analysisBoard;
     std::vector<HistoryEntry> analysisHistory;
@@ -190,17 +194,44 @@ struct AppContext {
     CursorList analysisList;
     std::vector<HistoryEntry> analysisRedo;
     std::vector<std::string> analysisInfoLines;
+    // Cached eval text per ply index (key = analysisHistory.size() at the
+    // time it was computed), so navigating Back/Forward across a position
+    // you already evaluated doesn't need to ask the engine again.
+    std::map<size_t, std::vector<std::string>> analysisEvalCache;
 
     std::string statusMessage;
 
     bool quitRequested = false;
 };
 
+// Single source of truth for which Game Rules rows exist for a given mode,
+// shared between the key handler and the renderer so they can never
+// disagree about row count/order (the old code computed this twice).
+enum class GameRuleRow { ShowLegalMoves, ShowAllLegalMoves, FiftyMove, Threefold, Hints, UndoRedo, Save, Load, Exit };
+
+inline std::vector<GameRuleRow> gameRulesRows(GameMode mode) {
+    std::vector<GameRuleRow> rows;
+    bool isEvE = (mode == GameMode::EvE);
+    if (!isEvE) rows.push_back(GameRuleRow::ShowLegalMoves);
+    rows.push_back(GameRuleRow::ShowAllLegalMoves);
+    rows.push_back(GameRuleRow::FiftyMove);
+    rows.push_back(GameRuleRow::Threefold);
+    if (!isEvE) {
+        rows.push_back(GameRuleRow::Hints);
+        rows.push_back(GameRuleRow::UndoRedo);
+    }
+    rows.push_back(GameRuleRow::Save);
+    rows.push_back(GameRuleRow::Load);
+    rows.push_back(GameRuleRow::Exit);
+    return rows;
+}
+
 inline std::vector<std::string> analysisActionLabels(const AppContext& ctx) {
     std::vector<std::string> labels;
     if (!ctx.analysisHistory.empty()) labels.push_back("Back");
     if (!ctx.analysisRedo.empty()) labels.push_back("Forward");
     labels.push_back("Evaluate");
+    labels.push_back("Choose engine");
     labels.push_back("Load FEN");
     labels.push_back("Load SAN");
     labels.push_back("Exit");
@@ -212,14 +243,17 @@ inline std::vector<std::string> gameActionLabels(const AppContext& ctx) {
     bool isEvE = (ctx.currentGameMode == GameMode::EvE);
     bool isPvE = (ctx.currentGameMode == GameMode::PvE);
     bool isPvP = (ctx.currentGameMode == GameMode::PvP);
-    if (!isEvE && !ctx.history.empty()) labels.push_back("Undo");
-    if (!isEvE && !ctx.redoStack.empty()) labels.push_back("Redo");
+    bool undoRedoAllowed = !isEvE && ctx.rules.undoRedoEnabled;
+    bool hintAllowed = !isEvE && ctx.rules.hintsEnabled;
+    if (undoRedoAllowed && !ctx.history.empty()) labels.push_back("Undo");
+    if (undoRedoAllowed && !ctx.redoStack.empty()) labels.push_back("Redo");
     if (ctx.result == GameResult::ONGOING) {
-        if (!isEvE) labels.push_back("Hint");
+        if (hintAllowed) labels.push_back("Hint");
         if (!isPvP) labels.push_back("Stop");
         if (!isEvE) labels.push_back("Resign");
         if (isPvP) labels.push_back("Draw");
     }
+    (void)isPvE;
     labels.push_back("New game");
     if (ctx.result != GameResult::ONGOING || isEvE) labels.push_back("Exit");
     return labels;

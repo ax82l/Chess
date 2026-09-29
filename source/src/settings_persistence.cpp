@@ -115,6 +115,9 @@ bool saveGameRules(const GameRules& rules) {
     values["gm_show_legal_moves"] = boolToString(rules.showLegalMoves);
     values["gm_show_all_legal_moves"] = boolToString(rules.showAllLegalMoves);
     values["gm_fifty_move_rule"] = boolToString(rules.fiftyMoveRule);
+    values["gm_threefold_repetition"] = boolToString(rules.threefoldRepetition);
+    values["gm_hints_enabled"] = boolToString(rules.hintsEnabled);
+    values["gm_undo_redo_enabled"] = boolToString(rules.undoRedoEnabled);
     return writeAll(values);
 }
 
@@ -124,6 +127,9 @@ bool loadGameRules(GameRules& rules) {
     if (auto it = values.find("gm_show_legal_moves"); it != values.end()) { rules.showLegalMoves = boolFromString(it->second, rules.showLegalMoves); found = true; }
     if (auto it = values.find("gm_show_all_legal_moves"); it != values.end()) { rules.showAllLegalMoves = boolFromString(it->second, rules.showAllLegalMoves); found = true; }
     if (auto it = values.find("gm_fifty_move_rule"); it != values.end()) { rules.fiftyMoveRule = boolFromString(it->second, rules.fiftyMoveRule); found = true; }
+    if (auto it = values.find("gm_threefold_repetition"); it != values.end()) { rules.threefoldRepetition = boolFromString(it->second, rules.threefoldRepetition); found = true; }
+    if (auto it = values.find("gm_hints_enabled"); it != values.end()) { rules.hintsEnabled = boolFromString(it->second, rules.hintsEnabled); found = true; }
+    if (auto it = values.find("gm_undo_redo_enabled"); it != values.end()) { rules.undoRedoEnabled = boolFromString(it->second, rules.undoRedoEnabled); found = true; }
     return found;
 }
 
@@ -171,10 +177,10 @@ bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
     return writeAll(values);
 }
 
-EngineGameSettings loadEngineGameSettings(const std::string& engineId) {
+EngineGameSettings loadEngineSlotSettings(const std::string& slotKey) {
     EngineGameSettings result;
     KV values = readAll();
-    std::string prefix = "engine_cfg." + engineId + ".";
+    std::string prefix = "slot_cfg." + slotKey + ".";
     try {
         auto d = values.find(prefix + "depth");
         auto t = values.find(prefix + "time");
@@ -186,31 +192,12 @@ EngineGameSettings loadEngineGameSettings(const std::string& engineId) {
     return result;
 }
 
-bool saveEngineGameSettings(const std::string& engineId, const EngineGameSettings& settings) {
+bool saveEngineSlotSettings(const std::string& slotKey, const EngineGameSettings& settings) {
     KV values = readAll();
-    std::string prefix = "engine_cfg." + engineId + ".";
+    std::string prefix = "slot_cfg." + slotKey + ".";
     values[prefix + "depth"] = std::to_string(settings.depth);
     values[prefix + "time"] = std::to_string(settings.thinkTimeMs);
     values[prefix + "info"] = settings.showInfo ? "1" : "0";
-    return writeAll(values);
-}
-
-bool loadEngineLimits(int& depth, int& thinkTimeMs) {
-    KV values = readAll();
-    auto d = values.find("engine_depth_limit");
-    auto t = values.find("engine_think_time_ms");
-    if (d == values.end() && t == values.end()) return false;
-    try {
-        if (d != values.end()) depth = std::max(0, std::stoi(d->second));
-        if (t != values.end()) thinkTimeMs = std::max(0, std::stoi(t->second));
-    } catch (...) { return false; }
-    return true;
-}
-
-bool saveEngineLimits(int depth, int thinkTimeMs) {
-    KV values = readAll();
-    values["engine_depth_limit"] = std::to_string(depth);
-    values["engine_think_time_ms"] = std::to_string(thinkTimeMs);
     return writeAll(values);
 }
 

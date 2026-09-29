@@ -63,13 +63,13 @@ RGB enforcePieceLightnessSide(const RGB& color, bool isWhiteSide, double thresho
 RGB cursorColor(const RGB& background);
 
 struct Theme {
-    RGB lightSquare{235, 236, 208};
-    RGB darkSquare{119, 149, 86};
+    RGB lightSquare{0x2A, 0x30, 0x3E};
+    RGB darkSquare{0x81, 0x8A, 0x9B};
     RGB checkPreference{255, 0, 0};
 
     RGB pieceBoundary{0x7F, 0x7F, 0x7F};
-    RGB whitePiecePreference{245, 245, 245};
-    RGB blackPiecePreference{20, 20, 20};
+    RGB whitePiecePreference{0xF5, 0xF5, 0xF5};
+    RGB blackPiecePreference{0x14, 0x14, 0x14};
     PieceShape pieceShape = PieceShape::Normal;
 
     bool showCoordinates = true;
