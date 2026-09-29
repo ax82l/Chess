@@ -227,8 +227,8 @@ CommandRouter::CommandRouter() {
             ctx.analysisHistory.clear();
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
-            ctx.hintFrom.reset();
-            ctx.hintTo.reset();
+            ctx.analysisHintFrom.reset();
+            ctx.analysisHintTo.reset();
             return {true, "Analysis position updated."};
         }
     });
@@ -259,8 +259,8 @@ CommandRouter::CommandRouter() {
             if (args.empty()) return {false, "Usage: /isan e4 e5 Nf3 ..."};
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
-            ctx.hintFrom.reset();
-            ctx.hintTo.reset();
+            ctx.analysisHintFrom.reset();
+            ctx.analysisHintTo.reset();
             return applyMoveSequence(ctx.analysisBoard, ctx.analysisHistory, args);
         }
     });
@@ -375,9 +375,8 @@ CommandRouter::CommandRouter() {
             ctx.analysisInfoLines.push_back(evalText.str());
             if (result.bestMoveUci.size() >= 4) {
                 ctx.analysisInfoLines.push_back("Best: " + result.bestMoveUci);
-                ctx.hintFrom = squareFromString(result.bestMoveUci.substr(0, 2));
-                ctx.hintTo = squareFromString(result.bestMoveUci.substr(2, 2));
-                ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::hours(1);
+                ctx.analysisHintFrom = squareFromString(result.bestMoveUci.substr(0, 2));
+                ctx.analysisHintTo = squareFromString(result.bestMoveUci.substr(2, 2));
             }
             return {true, evalText.str()};
         }
@@ -411,7 +410,7 @@ CommandRouter::CommandRouter() {
             Square to = squareFromString(result.bestMoveUci.substr(2, 2));
             ctx.hintFrom = from;
             ctx.hintTo = to;
-            ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(3);
+            ctx.hintExpiresAt = std::chrono::steady_clock::now() + std::chrono::seconds(10);
             ctx.selectedSquare.reset();
             return {true, "Hint: " + squareToString(from) + squareToString(to)};
         }
@@ -497,6 +496,11 @@ CommandRouter::CommandRouter() {
                 ctx.quitRequested = true;
                 return {true, "Goodbye."};
             }
+            if (ctx.state == AppState::InAnalysis) {
+                ctx.analysisHintFrom.reset();
+                ctx.analysisHintTo.reset();
+                ctx.analysisInfoLines.clear();
+            }
             if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP) {
                 if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
                 if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
@@ -550,8 +554,8 @@ CommandRouter::CommandRouter() {
             }
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
-            ctx.hintFrom.reset();
-            ctx.hintTo.reset();
+            ctx.analysisHintFrom.reset();
+            ctx.analysisHintTo.reset();
             ctx.analysisList.index = 0;
             ctx.analysisMenuFocused = false;
             ctx.state = AppState::InAnalysis;

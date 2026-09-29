@@ -152,6 +152,13 @@ bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
     std::set<std::string> present(presentEngineIds.begin(), presentEngineIds.end());
     bool changed = false;
     for (auto it = values.begin(); it != values.end(); ) {
+        const std::string cfgPrefix = "engine_cfg.";
+        if (it->first.rfind(cfgPrefix, 0) == 0) {
+            std::string rest = it->first.substr(cfgPrefix.size());
+            auto dot = rest.find('.');
+            std::string engineId = (dot == std::string::npos) ? rest : rest.substr(0, dot);
+            if (!present.count(engineId)) { it = values.erase(it); changed = true; continue; }
+        }
         if (it->first.rfind(kEngineOptPrefix, 0) == 0) {
             std::string rest = it->first.substr(kEngineOptPrefix.size());
             auto dot = rest.find('.');
@@ -161,6 +168,30 @@ bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds) {
         ++it;
     }
     if (!changed) return true;
+    return writeAll(values);
+}
+
+EngineGameSettings loadEngineGameSettings(const std::string& engineId) {
+    EngineGameSettings result;
+    KV values = readAll();
+    std::string prefix = "engine_cfg." + engineId + ".";
+    try {
+        auto d = values.find(prefix + "depth");
+        auto t = values.find(prefix + "time");
+        auto i = values.find(prefix + "info");
+        if (d != values.end()) result.depth = std::max(0, std::stoi(d->second));
+        if (t != values.end()) result.thinkTimeMs = std::max(0, std::stoi(t->second));
+        if (i != values.end()) result.showInfo = (i->second == "1");
+    } catch (...) {}
+    return result;
+}
+
+bool saveEngineGameSettings(const std::string& engineId, const EngineGameSettings& settings) {
+    KV values = readAll();
+    std::string prefix = "engine_cfg." + engineId + ".";
+    values[prefix + "depth"] = std::to_string(settings.depth);
+    values[prefix + "time"] = std::to_string(settings.thinkTimeMs);
+    values[prefix + "info"] = settings.showInfo ? "1" : "0";
     return writeAll(values);
 }
 

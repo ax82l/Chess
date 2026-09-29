@@ -45,6 +45,12 @@ struct UciOptionSpec {
     std::vector<std::string> comboVars;
 };
 
+struct EngineGameSettings {
+    int depth = 0;
+    int thinkTimeMs = 0;
+    bool showInfo = false;
+};
+
 struct EngineInfo {
 
     std::string id;
@@ -53,6 +59,7 @@ struct EngineInfo {
     std::string path;
     bool builtin = false;
     bool queried = false;
+    bool queryFailed = false;
     std::vector<UciOptionSpec> options;
 };
 

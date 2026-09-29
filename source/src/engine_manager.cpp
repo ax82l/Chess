@@ -141,6 +141,7 @@ void EngineManager::init(const std::string& executableArgv0) {
     builtinFolder_ = root + "/" + detectPlatformFolderName();
     defaultEngineId_ = loadDefaultEngineId();
     rescan();
+    queryAll();
 }
 
 bool looksLikeUnmarkedBinary(const std::string& name, const std::string& path) {
@@ -203,6 +204,7 @@ void EngineManager::rescan() {
     scanFolder(enginesFolder_, false);
     for (auto& e : engines_) {
         for (const auto& old : previous) {
+            if (old.id == e.id && old.queryFailed) e.queryFailed = true;
             if (old.id == e.id && old.queried) {
                 e.queried = true;
                 e.options = old.options;
@@ -226,6 +228,28 @@ void EngineManager::rescan() {
     } else if (defaultEngineId_.empty()) {
         for (const auto& e : engines_) if (e.builtin) { defaultEngineId_ = e.id; break; }
     }
+    queryAll();
+}
+
+void EngineManager::queryAll() {
+    for (auto& e : engines_) {
+        if (e.queried || e.queryFailed) continue;
+        std::string error;
+        queryOptions(e.id, error);
+    }
+}
+
+EngineGameSettings EngineManager::gameSettings(const std::string& id) const {
+    auto it = gameSettingsCache_.find(id);
+    if (it != gameSettingsCache_.end()) return it->second;
+    EngineGameSettings loaded = loadEngineGameSettings(id);
+    gameSettingsCache_[id] = loaded;
+    return loaded;
+}
+
+void EngineManager::setGameSettings(const std::string& id, const EngineGameSettings& settings) {
+    gameSettingsCache_[id] = settings;
+    saveEngineGameSettings(id, settings);
 }
 
 EngineInfo* EngineManager::find(const std::string& id) {
@@ -246,6 +270,7 @@ bool EngineManager::queryOptions(const std::string& id, std::string& error) {
     UciEngine probe(*target);
     if (!probe.connect()) {
         error = probe.lastError();
+        target->queryFailed = true;
         return false;
     }
     *target = probe.info();

@@ -23,6 +23,8 @@
 #include "process_pipe.hpp"
 #include <optional>
 #include <cstdint>
+#include <utility>
+#include <vector>
 
 namespace chess {
 
@@ -79,6 +81,9 @@ public:
 
     bool alive();
 
+    void stopSearch();
+    const std::vector<std::pair<std::string, std::string>>& infoFields() const { return infoFields_; }
+
 private:
     EngineInfo info_;
     ChildProcess proc_;
@@ -86,6 +91,8 @@ private:
     std::string lastError_;
     std::string positionFen_;
     EngineLiveInfo liveInfo_;
+    std::vector<std::pair<std::string, std::string>> infoFields_;
+    bool infoStale_ = false;
 
     bool sendLine(const std::string& line);
     void parseInfoLine(const std::string& line);

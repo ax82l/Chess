@@ -1,6 +1,33 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p5] 2026-09-28
+
+### Added:
+- Per-engine game settings: every engine now has its own Depth, Think time and "Show engine info" toggle, at the top of its Engine Settings screen (Left/Right adjust depth by 1 and think time by 100 ms, Enter types an exact value). Saved per engine in the settings file (`engine_cfg.<id>.depth/time/info`) and pruned when the engine disappears.
+- Live ENGINE INFO panel under the board (PvE and EvE): shows engine name, depth, seldepth, evaluation, time, nodes, NPS, hash, plus any other numeric field the engine reports. Numbers are formatted (1,234,567 / 2.4M nps / 45%). Evaluation is always from White's point of view, even for a Black engine. EvE shows one column per engine.
+- "Engine info" toggle on the New Game screen for PvE.
+- "Stop" button in the game menu (PvE and EvE): stops the engine's search and it plays its best move so far.
+- Engine list: pressing Right opens an engine's settings directly (in picker mode Enter selects and Right opens settings).
+- Engines are queried automatically at startup and on every rescan, so names and options are ready without opening each engine first. An engine that fails the query is remembered as failed and is not retried on every rescan.
+- Analysis has its own best-move highlight state (`analysisHintFrom/To`), separate from in-game hints.
+
+### Changed:
+- Depth and Think time on the New Game screen now apply to hints and Evaluate only (labeled "for hints") and are hidden in EvE. Engine moves in PvE/EvE use the engine's own settings.
+- With both Depth and Think time at 0, engine moves in a game now search with `go infinite` until you press Stop. Hints and Evaluate keep the 5 second cap so they can't hang.
+- Game menu reorganized by mode: Draw is PvP only; Resign is PvP and PvE; Hint is PvP and PvE; Stop is PvE and EvE. EvE now shows Exit even while the game is running.
+- Hint highlight stays for 10 seconds (was 3).
+- Command line (T) is now handled inside the main loop instead of a blocking read: typing shows live with a `_` cursor, the UI and engines keep updating while you type, and the letter T can be typed inside a command without being intercepted. Enter now closes the command line after submitting.
+- Status messages stay visible for 4 seconds instead of vanishing on the next redraw.
+- Engine list no longer shows the "(PvE opponent) / (White) / (Black)" tags.
+- Help/About text updated: per-engine depth/time and the live engine info panel are listed as existing features; the roadmap now mentions a richer Analysis mode.
+- Version string is now `0.4.0-dev-phase5`.
+
+### Fixed:
+- Analysis best-move highlight shared its state with in-game hints and used a 1-hour expiry hack. It is now separate and cleared correctly on Back/Forward, Load FEN/SAN and exit from Analysis.
+- Screen flicker: a frame identical to the previous one is no longer reprinted (the cache is reset on every key press).
+- UCI `info` parsing rewritten: stops at `pv`/`string`/`currline`/`refutation`, skips `multipv`, `currmovenumber`, `lowerbound` and `upperbound` correctly, and keeps all values for the info panel.
+
 ## [0.4.0.p4] 2026-09-28
 
 ### Added:

@@ -87,7 +87,7 @@ namespace {
     }
 }
 
-KeyPress readKey(int timeoutMs) {
+KeyPress readKey(int timeoutMs, bool textMode) {
     if (timeoutMs >= 0 && !byteReady(timeoutMs)) return {Key::Timeout};
 
     unsigned char c;
@@ -95,7 +95,7 @@ KeyPress readKey(int timeoutMs) {
 
     if (c == 0x03) return {Key::CtrlC};
     if (c == '\r' || c == '\n') return {Key::Enter};
-    if (c == 't' || c == 'T') return {Key::OpenCommandLine};
+    if (!textMode && (c == 't' || c == 'T')) return {Key::OpenCommandLine};
 
     if (c == 0x1B) {
         if (!byteReady(50)) return {Key::Escape};

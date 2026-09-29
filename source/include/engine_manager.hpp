@@ -49,6 +49,11 @@ public:
 
     void setOptionValue(const std::string& id, const std::string& optionName, const std::string& value);
 
+    EngineGameSettings gameSettings(const std::string& id) const;
+    void setGameSettings(const std::string& id, const EngineGameSettings& settings);
+
+    void queryAll();
+
     std::string defaultEngineId() const { return defaultEngineId_; }
     void setDefaultEngineId(const std::string& id);
 
@@ -56,6 +61,7 @@ private:
     std::string enginesFolder_;
     std::string builtinFolder_;
     std::string exeDir_;
+    mutable std::map<std::string, EngineGameSettings> gameSettingsCache_;
     std::vector<EngineInfo> engines_;
     std::string defaultEngineId_;
 

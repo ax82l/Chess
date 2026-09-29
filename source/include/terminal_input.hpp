@@ -50,7 +50,7 @@ private:
     void* savedTermios_ = nullptr;
 };
 
-KeyPress readKey(int timeoutMs = -1);
+KeyPress readKey(int timeoutMs = -1, bool textMode = false);
 
 struct LineInput {
     std::string text;

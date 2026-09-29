@@ -35,6 +35,8 @@ namespace {
     constexpr const char* CURSOR_HOME = "\033[H";
     constexpr const char* CLEAR_TO_END = "\033[0J";
     constexpr int TEXT_PAGE_VIEWPORT = 14;
+    std::string lastFrame_;
+    bool frameValid_ = false;
 
     std::string glyphFor(const chess::Piece& p, PieceShape shape) {
         if (p.isEmpty()) return " ";
@@ -102,16 +104,21 @@ namespace {
 
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
         std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
-        items.push_back("Depth: " + (ctx.engineDepthLimit == 0 ? std::string("unlimited") : std::to_string(ctx.engineDepthLimit)));
-        items.push_back("Think time: " + (ctx.engineThinkTimeMs == 0 ? std::string("unlimited") : std::to_string(ctx.engineThinkTimeMs) + " ms"));
+        if (mode != GameMode::EvE) {
+            items.push_back("Depth (for hints): " + (ctx.engineDepthLimit == 0 ? std::string("unlimited") : std::to_string(ctx.engineDepthLimit)));
+            items.push_back("Think time (for hints): " + (ctx.engineThinkTimeMs == 0 ? std::string("unlimited") : std::to_string(ctx.engineThinkTimeMs) + " ms"));
+        }
         if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
         if (mode == GameMode::PvE) {
             std::string engineLabel = "Choose engine";
+            bool info = false;
             if (const EngineInfo* e = ctx.engineManager.find(ctx.pveEngineId)) {
                 engineLabel = "Engine: " + (e->queried ? e->displayName : e->id);
+                info = ctx.engineManager.gameSettings(e->id).showInfo;
             }
             items.push_back(engineLabel);
             items.push_back(std::string("Play as: ") + (ctx.pveHumanIsWhite ? "White" : "Black"));
+            items.push_back("Engine info: " + colorizeState(info));
         }
         if (mode == GameMode::EvE) {
             std::string w = "White engine", b = "Black engine";
@@ -267,6 +274,8 @@ namespace {
                 default:                      out << " Engine Settings\n\n"; break;
             }
             const auto& engines = ctx.engineManager.engines();
+            if (ui_.pickTarget != PickTarget::None) out << " Enter: select    Right: engine settings\n\n";
+            else out << " Enter or Right: engine settings\n\n";
             if (engines.empty()) {
                 out << " No engines found.\n";
                 out << " Drop UCI engine executables into:\n";
@@ -278,9 +287,6 @@ namespace {
                 std::string label = (e.queried ? e.displayName : e.id);
                 if (e.builtin) label += " [built-in]";
                 if (e.id == ctx.engineManager.defaultEngineId()) label += " (default)";
-                if (e.id == ctx.pveEngineId) label += " (PvE opponent)";
-                if (e.id == ctx.eveWhiteEngineId) label += " (White)";
-                if (e.id == ctx.eveBlackEngineId) label += " (Black)";
                 if (ctx.activeEngineSession && ctx.activeEngineSession->info().id == e.id
                     && !ctx.activeEngineSession->alive()) {
                     label += "  — disconnected";
@@ -305,7 +311,19 @@ namespace {
                 out << " This engine advertises no configurable UCI options.\n\n";
             }
             auto values = ctx.engineManager.optionValuesFor(engine->id);
+            EngineGameSettings gs = ctx.engineManager.gameSettings(engine->id);
+            std::vector<std::string> specialLabels = {
+                "Depth: " + (gs.depth == 0 ? std::string("unlimited") : std::to_string(gs.depth)),
+                "Think time: " + (gs.thinkTimeMs == 0 ? std::string("unlimited") : std::to_string(gs.thinkTimeMs) + " ms"),
+                "Show engine info: " + colorizeState(gs.showInfo)
+            };
             int row = 0;
+            for (const std::string& label : specialLabels) {
+                bool selected = (row == ui_.optionList.index);
+                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                row++;
+            }
+            out << "\n";
             for (const auto& spec : engine->options) {
                 bool selected = (row == ui_.optionList.index);
                 std::string value = values.count(spec.name) ? values.at(spec.name) : spec.defaultValue;
@@ -392,7 +410,101 @@ namespace {
     }
 
     void renderChatPromptSuffix(const AppContext& ctx, std::ostringstream& out) {
-        if (ctx.chatOpen) out << "\n> ";
+        if (ctx.chatOpen) out << "\n> " << ctx.chatBuffer << "_";
+    }
+
+    std::string withSeparators(long long v) {
+        std::string digits = std::to_string(v < 0 ? -v : v);
+        std::string result;
+        int count = 0;
+        for (int i = static_cast<int>(digits.size()) - 1; i >= 0; i--) {
+            result.insert(result.begin(), digits[i]);
+            if (++count % 3 == 0 && i > 0) result.insert(result.begin(), ',');
+        }
+        return v < 0 ? "-" + result : result;
+    }
+
+    std::string formatInfoValue(const std::string& key, const std::string& raw) {
+        try {
+            if (key == "time") {
+                std::ostringstream s; s.setf(std::ios::fixed); s.precision(2);
+                s << std::stod(raw) / 1000.0 << " s";
+                return s.str();
+            }
+            if (key == "nps") {
+                double v = std::stod(raw);
+                std::ostringstream s; s.setf(std::ios::fixed); s.precision(1);
+                if (v >= 1e6) { s << v / 1e6 << "M"; return s.str(); }
+                if (v >= 1e3) { s << v / 1e3 << "k"; return s.str(); }
+                return withSeparators(static_cast<long long>(v));
+            }
+            if (key == "hashfull" || key == "cpuload") {
+                std::ostringstream s; s.setf(std::ios::fixed); s.precision(0);
+                s << std::stod(raw) / 10.0 << "%";
+                return s.str();
+            }
+            if (key == "nodes" || key == "tbhits" || key == "sbhits") return withSeparators(std::stoll(raw));
+        } catch (...) {}
+        return raw;
+    }
+
+    std::string infoLabel(const std::string& key) {
+        if (key == "depth") return "Depth";
+        if (key == "seldepth") return "SelDepth";
+        if (key == "time") return "Time";
+        if (key == "nodes") return "Nodes";
+        if (key == "nps") return "NPS";
+        if (key == "hashfull") return "Hash";
+        if (key == "tbhits") return "TB hits";
+        if (key == "cpuload") return "CPU load";
+        if (key == "currmove") return "Move";
+        std::string label = key;
+        if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+        return label;
+    }
+
+    std::string infoRow(const std::string& label, const std::string& value) {
+        std::string padded = label;
+        while (padded.size() < 12) padded += ' ';
+        return padded + value;
+    }
+
+    std::vector<std::string> engineInfoBlock(const std::string& sideName, const UciEngine& engine, bool engineIsBlack) {
+        std::vector<std::string> lines;
+        lines.push_back(sideName + " - " + engine.name());
+
+        const auto& fields = engine.infoFields();
+        auto valueOf = [&](const std::string& key) -> const std::string* {
+            for (const auto& f : fields) if (f.first == key) return &f.second;
+            return nullptr;
+        };
+        std::vector<std::string> priority = {"depth", "seldepth", "@eval", "time", "nodes", "nps", "hashfull"};
+        std::vector<std::string> shown;
+        for (const std::string& key : priority) {
+            if (key == "@eval") {
+                const EngineLiveInfo& live = engine.liveInfo();
+                double sign = engineIsBlack ? -1.0 : 1.0;
+                if (live.scoreMate) {
+                    int m = static_cast<int>(*live.scoreMate * sign);
+                    lines.push_back(infoRow("Evaluation", "#" + std::to_string(m)));
+                } else if (live.scoreCp) {
+                    std::ostringstream s; s.setf(std::ios::fixed); s.precision(2);
+                    double cp = *live.scoreCp * sign;
+                    s << (cp >= 0 ? "+" : "") << cp;
+                    lines.push_back(infoRow("Evaluation", s.str()));
+                }
+                continue;
+            }
+            if (const std::string* v = valueOf(key)) {
+                lines.push_back(infoRow(infoLabel(key), formatInfoValue(key, *v)));
+                shown.push_back(key);
+            }
+        }
+        for (const auto& f : fields) {
+            if (std::find(shown.begin(), shown.end(), f.first) != shown.end()) continue;
+            lines.push_back(infoRow(infoLabel(f.first), formatInfoValue(f.first, f.second)));
+        }
+        return lines;
     }
 
     void renderGameScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
@@ -404,6 +516,15 @@ namespace {
             bool selected = ctx.gameMenu.focused && ctx.gameMenu.list.index == static_cast<int>(i);
             panel.push_back((selected ? "> " : "  ") + actionLabels[i]);
         }
+        std::vector<std::vector<std::string>> infoBlocks;
+        if (ctx.currentGameMode != GameMode::PvP) {
+            auto addBlock = [&](const std::unique_ptr<UciEngine>& engine, const std::string& side, bool isBlack) {
+                if (!engine || !ctx.engineManager.gameSettings(engine->info().id).showInfo) return;
+                infoBlocks.push_back(engineInfoBlock(side, *engine, isBlack));
+            };
+            addBlock(ctx.gameEngineWhite, "White", false);
+            addBlock(ctx.gameEngineBlack, "Black", true);
+        }
         if (ctx.analysisEngineSelected) {
             panel.push_back("");
             panel.push_back("Analysis engine: none");
@@ -413,6 +534,23 @@ namespace {
         }
 
         drawBoardGrid(ctx, board, hl, out, panel);
+
+        if (!infoBlocks.empty()) {
+            constexpr size_t kColumnWidth = 36;
+            size_t rows = 0;
+            for (const auto& block : infoBlocks) rows = std::max(rows, block.size());
+            out << " ENGINE INFO\n";
+            for (size_t r = 0; r < rows; r++) {
+                out << " ";
+                for (size_t c = 0; c < infoBlocks.size(); c++) {
+                    std::string cell = r < infoBlocks[c].size() ? infoBlocks[c][r] : "";
+                    if (c + 1 < infoBlocks.size()) while (cell.size() < kColumnWidth) cell += ' ';
+                    out << cell;
+                }
+                out << "\n";
+            }
+            out << "\n";
+        }
 
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
     }
@@ -526,7 +664,13 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
     }
 
     if (!ctx.confirm.active()) renderChatPromptSuffix(ctx, out);
-    std::cout << out.str() << std::flush;
+    std::string frame = out.str();
+    if (frameValid_ && frame == lastFrame_) return;
+    std::cout << frame << std::flush;
+    lastFrame_ = std::move(frame);
+    frameValid_ = true;
 }
+
+void invalidateFrame() { frameValid_ = false; }
 
 }

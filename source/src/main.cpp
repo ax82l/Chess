@@ -19,6 +19,7 @@
   */
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <condition_variable>
 #include <fstream>
 #include <iostream>
@@ -88,9 +89,10 @@ void pumpEngineTurn(AppContext& ctx) {
     if (!engine->isSearching()) {
         if (!engine->alive()) { disconnect("engine disconnected"); return; }
         engine->setPosition(ctx.board.toFEN());
+        EngineGameSettings engineSettings = ctx.engineManager.gameSettings(engine->info().id);
         SearchLimits limits;
-        limits.depth = ctx.engineDepthLimit;
-        limits.movetimeMs = ctx.engineThinkTimeMs;
+        limits.depth = engineSettings.depth;
+        limits.movetimeMs = engineSettings.thinkTimeMs;
         engine->startSearch(limits);
         return;
     }
@@ -266,23 +268,30 @@ void openEnginePicker(AppContext& ctx, EngineSettingsOverlay::PickTarget target)
     ctx.engineSettingsUi.pickTarget = target;
 }
 
-void editEngineLimit(AppContext& ctx, bool isDepth) {
+bool promptNonNegativeInt(AppContext& ctx, const std::string& prompt, int& out) {
     ctx.menu.themeEditingField = true;
     ui::BoardHighlights noHighlights; Board dummy;
     ui::renderFrame(ctx, dummy, noHighlights);
-    std::cout << (isDepth ? " Depth (0 = unlimited): " : " Think time in ms (0 = unlimited): ") << std::flush;
+    std::cout << " " << prompt << ": " << std::flush;
     input::LineInput line = input::readLine();
     ctx.menu.themeEditingField = false;
-    if (line.cancelled || line.text.empty()) return;
+    if (line.cancelled || line.text.empty()) return false;
     try {
         int v = std::stoi(line.text);
-        if (v < 0) { ctx.statusMessage = "Must be 0 or more."; return; }
-        if (isDepth) ctx.engineDepthLimit = v; else ctx.engineThinkTimeMs = v;
-        saveEngineLimits(ctx.engineDepthLimit, ctx.engineThinkTimeMs);
-        ctx.statusMessage = (ctx.engineDepthLimit == 0 && ctx.engineThinkTimeMs == 0)
-            ? "Both unlimited: engines fall back to 5 seconds per move so a game can't hang."
-            : std::string(isDepth ? "Depth" : "Think time") + " updated.";
-    } catch (...) { ctx.statusMessage = "Not a number."; }
+        if (v < 0) { ctx.statusMessage = "Must be 0 or more."; return false; }
+        out = v;
+        return true;
+    } catch (...) { ctx.statusMessage = "Not a number."; return false; }
+}
+
+void editEngineLimit(AppContext& ctx, bool isDepth) {
+    int v = 0;
+    if (!promptNonNegativeInt(ctx, isDepth ? "Depth for hints (0 = unlimited)" : "Think time for hints in ms (0 = unlimited)", v)) return;
+    if (isDepth) ctx.engineDepthLimit = v; else ctx.engineThinkTimeMs = v;
+    saveEngineLimits(ctx.engineDepthLimit, ctx.engineThinkTimeMs);
+    ctx.statusMessage = (ctx.engineDepthLimit == 0 && ctx.engineThinkTimeMs == 0)
+        ? "Both unlimited: hints and Evaluate fall back to 5 seconds so they can't hang."
+        : std::string(isDepth ? "Depth" : "Think time") + " updated.";
 }
 
 void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
@@ -310,9 +319,10 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         return;
     }
 
-    std::vector<std::string> items = {"Play", "Game rules", "Edit board", "Depth", "Think time"};
+    std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
+    if (ctx.menu.modeSelection != GameMode::EvE) { items.push_back("Depth"); items.push_back("Think time"); }
     if (ctx.menu.modeSelection == GameMode::PvP) items.push_back("Flip board");
-    if (ctx.menu.modeSelection == GameMode::PvE) { items.push_back("Choose engine"); items.push_back("Play as"); }
+    if (ctx.menu.modeSelection == GameMode::PvE) { items.push_back("Choose engine"); items.push_back("Play as"); items.push_back("Engine info"); }
     if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
     items.push_back("Exit");
 
@@ -348,6 +358,15 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         ctx.state = AppState::InEditor;
         ctx.menu.subScreen = MenuSubScreen::None;
         ctx.statusMessage = "Editor opened.";
+    } else if (item == "Engine info") {
+        if (ctx.pveEngineId.empty()) {
+            ctx.statusMessage = "Choose an engine first.";
+        } else {
+            EngineGameSettings gs = ctx.engineManager.gameSettings(ctx.pveEngineId);
+            gs.showInfo = !gs.showInfo;
+            ctx.engineManager.setGameSettings(ctx.pveEngineId, gs);
+            ctx.statusMessage = std::string("Engine info: ") + (gs.showInfo ? "on" : "off");
+        }
     } else if (item == "Depth" || item == "Think time") {
         editEngineLimit(ctx, item == "Depth");
     } else if (item == "Flip board") {
@@ -606,6 +625,19 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
         if (kp.key == Key::Escape) { ctx.settingsOpen = false; ui_.pickTarget = EngineSettingsOverlay::PickTarget::None; return; }
         if (kp.key == Key::Up)   { ui_.engineList.move(-1, rowCount); return; }
         if (kp.key == Key::Down) { ui_.engineList.move(1, rowCount); return; }
+        if (kp.key == Key::Right) {
+            const auto& list = ctx.engineManager.engines();
+            int at = ui_.engineList.index;
+            if (at < static_cast<int>(list.size())) {
+                std::string id = list[at].id;
+                std::string error;
+                if (!ctx.engineManager.queryOptions(id, error)) { ctx.statusMessage = error; return; }
+                ui_.openEngineId = id;
+                ui_.pane = EngineSettingsPane::OptionList;
+                ui_.optionList.index = 0;
+            }
+            return;
+        }
         if (kp.key != Key::Enter) return;
 
         const auto& engines = ctx.engineManager.engines();
@@ -642,13 +674,32 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
 
     EngineInfo* engine = ctx.engineManager.find(ui_.openEngineId);
     if (!engine) { ui_.pane = EngineSettingsPane::EngineList; return; }
-    int rowCount = static_cast<int>(engine->options.size()) + 2;
+    constexpr int kSpecialRows = 3;
+    int rowCount = kSpecialRows + static_cast<int>(engine->options.size()) + 2;
 
     if (kp.key == Key::Escape) { ui_.pane = EngineSettingsPane::EngineList; return; }
     if (kp.key == Key::Up)   { ui_.optionList.move(-1, rowCount); return; }
     if (kp.key == Key::Down) { ui_.optionList.move(1, rowCount); return; }
 
-    int idx = ui_.optionList.index;
+    if (ui_.optionList.index < kSpecialRows) {
+        EngineGameSettings gs = ctx.engineManager.gameSettings(engine->id);
+        int row = ui_.optionList.index;
+        bool left = (kp.key == Key::Left), right = (kp.key == Key::Right), enter = (kp.key == Key::Enter);
+        if (!left && !right && !enter) return;
+        if (row == 0) {
+            if (enter) { int v = gs.depth; if (!promptNonNegativeInt(ctx, "Depth (0 = unlimited)", v)) return; gs.depth = v; }
+            else gs.depth = std::max(0, gs.depth + (right ? 1 : -1));
+        } else if (row == 1) {
+            if (enter) { int v = gs.thinkTimeMs; if (!promptNonNegativeInt(ctx, "Think time in ms (0 = unlimited)", v)) return; gs.thinkTimeMs = v; }
+            else gs.thinkTimeMs = std::max(0, gs.thinkTimeMs + (right ? 100 : -100));
+        } else {
+            gs.showInfo = !gs.showInfo;
+        }
+        ctx.engineManager.setGameSettings(engine->id, gs);
+        return;
+    }
+
+    int idx = ui_.optionList.index - kSpecialRows;
     if (idx < static_cast<int>(engine->options.size())) {
         const UciOptionSpec& spec = engine->options[idx];
         auto values = ctx.engineManager.optionValuesFor(engine->id);
@@ -875,6 +926,12 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
             redoLastMove(ctx);
             ctx.statusMessage = "Move redone.";
             ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
+        } else if (item == "Stop") {
+            bool stopped = false;
+            for (UciEngine* e : {ctx.gameEngineWhite.get(), ctx.gameEngineBlack.get()}) {
+                if (e && e->isSearching()) { e->stopSearch(); stopped = true; }
+            }
+            ctx.statusMessage = stopped ? "Stopping — the engine will play its best move so far." : "No engine is thinking right now.";
         } else if (item == "Hint") {
             router.tryHandle("/hint", ctx, outcome);
             ctx.statusMessage = outcome.message;
@@ -1092,8 +1149,8 @@ std::string promptLine(AppContext& ctx, const std::string& prompt, bool& cancell
 }
 
 void rebuildAnalysisAfterStep(AppContext& ctx) {
-    ctx.hintFrom.reset();
-    ctx.hintTo.reset();
+    ctx.analysisHintFrom.reset();
+    ctx.analysisHintTo.reset();
     ctx.analysisInfoLines.clear();
 }
 
@@ -1200,6 +1257,9 @@ int main(int argc, char** argv) {
     ScreenGuard screenGuard;
     input::RawModeGuard rawGuard;
 
+    bool needRedraw = true;
+    std::string stickyStatus;
+    std::chrono::steady_clock::time_point stickyUntil;
     while (!ctx.quitRequested) {
         std::vector<Move> legalMoves;
         Board& activeBoard = (ctx.state == AppState::InEditor) ? ctx.editorBoard
@@ -1265,8 +1325,8 @@ int main(int argc, char** argv) {
             if (ctx.analysisBoard.isInCheck(ctx.analysisBoard.sideToMove())) {
                 highlights.checkSquare = ctx.analysisBoard.kingSquare(ctx.analysisBoard.sideToMove());
             }
-            highlights.hintFrom = ctx.hintFrom;
-            highlights.hintTo = ctx.hintTo;
+            highlights.hintFrom = ctx.analysisHintFrom;
+            highlights.hintTo = ctx.analysisHintTo;
             if (!ctx.analysisMenuFocused) highlights.cursorSquare = ctx.cursorSquare;
         }
 
@@ -1274,18 +1334,26 @@ int main(int argc, char** argv) {
                               && !ctx.menu.themeEditingField);
         if (inThemeScreen) tickThemePreview(ctx.menu.themePreview);
 
+        {
+            auto now = std::chrono::steady_clock::now();
+            if (!ctx.statusMessage.empty()) {
+                stickyStatus = ctx.statusMessage;
+                stickyUntil = now + std::chrono::seconds(4);
+            } else if (needRedraw) {
+                stickyStatus.clear();
+            } else if (!stickyStatus.empty() && now < stickyUntil) {
+                ctx.statusMessage = stickyStatus;
+            } else {
+                stickyStatus.clear();
+            }
+        }
+
         std::string savedStatus = ctx.statusMessage;
         if (savedStatus.empty()) savedStatus = autoStatusLine(ctx, ctx.board, inCheck);
         ctx.statusMessage = savedStatus;
+        if (needRedraw) { ui::invalidateFrame(); needRedraw = false; }
         ui::renderFrame(ctx, activeBoard, highlights);
         ctx.statusMessage.clear();
-
-        if (ctx.chatOpen) {
-            input::LineInput line = input::readLine();
-            if (line.cancelled) { ctx.chatOpen = false; continue; }
-            if (!line.text.empty()) ctx.statusMessage = processTypedLine(ctx, router, legalMoves, line.text);
-            continue;
-        }
 
         bool engineTurnActive = false;
         if (ctx.state == AppState::InGame && ctx.currentGameMode != GameMode::PvP
@@ -1295,9 +1363,29 @@ int main(int argc, char** argv) {
                                                         : (ctx.gameEngineBlack != nullptr);
         }
         bool hintActive = ctx.hintFrom.has_value();
-        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive || hintActive) ? 30 : -1);
+        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive || hintActive) ? 30 : -1, ctx.chatOpen);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
+        needRedraw = true;
+
+        if (ctx.chatOpen) {
+            if (kp.key == Key::Escape || kp.key == Key::CtrlC) {
+                ctx.chatOpen = false;
+                ctx.chatBuffer.clear();
+            } else if (kp.key == Key::Enter) {
+                std::string typed = ctx.chatBuffer;
+                ctx.chatOpen = false;
+                ctx.chatBuffer.clear();
+                if (!typed.empty()) ctx.statusMessage = processTypedLine(ctx, router, legalMoves, typed);
+            } else if (kp.key == Key::Char) {
+                if (kp.ch == 0x7F || kp.ch == 0x08) {
+                    if (!ctx.chatBuffer.empty()) ctx.chatBuffer.pop_back();
+                } else if (std::isprint(static_cast<unsigned char>(kp.ch))) {
+                    ctx.chatBuffer += kp.ch;
+                }
+            }
+            continue;
+        }
 
         if (ctx.confirm.active()) { handleConfirmKey(ctx, kp); continue; }
         if (kp.key == Key::OpenCommandLine) { ctx.chatOpen = true; continue; }

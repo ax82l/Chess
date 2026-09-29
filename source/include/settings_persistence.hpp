@@ -19,6 +19,7 @@
   */
 #pragma once
 #include "app_state.hpp"
+#include "engine_types.hpp"
 #include <map>
 #include <vector>
 
@@ -38,6 +39,9 @@ std::map<std::string, std::string> loadEngineOptionValues(const std::string& eng
 bool saveEngineOptionValue(const std::string& engineId, const std::string& optionName, const std::string& value);
 
 bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds);
+
+EngineGameSettings loadEngineGameSettings(const std::string& engineId);
+bool saveEngineGameSettings(const std::string& engineId, const EngineGameSettings& settings);
 
 bool loadEngineLimits(int& depth, int& thinkTimeMs);
 bool saveEngineLimits(int depth, int thinkTimeMs);

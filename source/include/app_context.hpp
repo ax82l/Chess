@@ -160,6 +160,8 @@ struct AppContext {
     int engineDepthLimit = 0;
     int engineThinkTimeMs = 0;
 
+    std::optional<Square> analysisHintFrom;
+    std::optional<Square> analysisHintTo;
     std::optional<Square> hintFrom;
     std::optional<Square> hintTo;
     std::chrono::steady_clock::time_point hintExpiresAt;
@@ -168,6 +170,7 @@ struct AppContext {
     Settings settings;
     MenuNavState menu;
     bool chatOpen = false;
+    std::string chatBuffer;
     ConfirmDialog confirm;
 
     Square cursorSquare = 4;
@@ -207,17 +210,18 @@ inline std::vector<std::string> analysisActionLabels(const AppContext& ctx) {
 inline std::vector<std::string> gameActionLabels(const AppContext& ctx) {
     std::vector<std::string> labels;
     bool isEvE = (ctx.currentGameMode == GameMode::EvE);
+    bool isPvE = (ctx.currentGameMode == GameMode::PvE);
+    bool isPvP = (ctx.currentGameMode == GameMode::PvP);
     if (!isEvE && !ctx.history.empty()) labels.push_back("Undo");
     if (!isEvE && !ctx.redoStack.empty()) labels.push_back("Redo");
     if (ctx.result == GameResult::ONGOING) {
         if (!isEvE) labels.push_back("Hint");
-        if (!isEvE) {
-            labels.push_back("Resign");
-            labels.push_back("Draw");
-        }
+        if (!isPvP) labels.push_back("Stop");
+        if (!isEvE) labels.push_back("Resign");
+        if (isPvP) labels.push_back("Draw");
     }
     labels.push_back("New game");
-    if (ctx.result != GameResult::ONGOING) labels.push_back("Exit");
+    if (ctx.result != GameResult::ONGOING || isEvE) labels.push_back("Exit");
     return labels;
 }
 

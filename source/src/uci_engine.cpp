@@ -158,25 +158,51 @@ void UciEngine::setPosition(const std::string& fen) {
 
 void UciEngine::parseInfoLine(const std::string& line) {
     std::vector<std::string> words = splitWords(line);
+    if (infoStale_) { infoFields_.clear(); infoStale_ = false; }
+
+    auto upsert = [&](const std::string& key, const std::string& value) {
+        for (auto& field : infoFields_) {
+            if (field.first == key) { field.second = value; return; }
+        }
+        infoFields_.emplace_back(key, value);
+    };
+
     for (size_t i = 1; i < words.size(); i++) {
         const std::string& w = words[i];
-        if (w == "depth" && i + 1 < words.size()) liveInfo_.depth = std::atoi(words[++i].c_str());
-        else if (w == "seldepth" && i + 1 < words.size()) liveInfo_.selDepth = std::atoi(words[++i].c_str());
-        else if (w == "nodes" && i + 1 < words.size()) liveInfo_.nodes = std::atoll(words[++i].c_str());
-        else if (w == "nps" && i + 1 < words.size()) liveInfo_.nps = std::atoll(words[++i].c_str());
-        else if (w == "hashfull" && i + 1 < words.size()) liveInfo_.hashfullPermille = std::atoi(words[++i].c_str());
-        else if (w == "time" && i + 1 < words.size()) liveInfo_.timeSeconds = std::atof(words[++i].c_str()) / 1000.0;
-        else if (w == "score" && i + 1 < words.size()) {
+        bool hasNext = i + 1 < words.size();
+        if (w == "pv" || w == "string" || w == "refutation" || w == "currline") break;
+        if (w == "score" && hasNext) {
             std::string kind = words[++i];
-            if (kind == "cp" && i + 1 < words.size()) { liveInfo_.scoreCp = std::atof(words[++i].c_str()) / 100.0; liveInfo_.scoreMate.reset(); }
-            else if (kind == "mate" && i + 1 < words.size()) { liveInfo_.scoreMate = std::atoi(words[++i].c_str()); liveInfo_.scoreCp.reset(); }
+            if (kind == "cp" && i + 1 < words.size()) {
+                liveInfo_.scoreCp = std::atof(words[++i].c_str()) / 100.0;
+                liveInfo_.scoreMate.reset();
+            } else if (kind == "mate" && i + 1 < words.size()) {
+                liveInfo_.scoreMate = std::atoi(words[++i].c_str());
+                liveInfo_.scoreCp.reset();
+            }
+            continue;
         }
+        if (w == "lowerbound" || w == "upperbound" || w == "multipv" || w == "currmovenumber") {
+            if (w == "multipv" && hasNext) i++;
+            if (w == "currmovenumber" && hasNext) i++;
+            continue;
+        }
+        if (!hasNext) break;
+        const std::string& value = words[++i];
+        if (w == "depth") liveInfo_.depth = std::atoi(value.c_str());
+        else if (w == "seldepth") liveInfo_.selDepth = std::atoi(value.c_str());
+        else if (w == "nodes") liveInfo_.nodes = std::atoll(value.c_str());
+        else if (w == "nps") liveInfo_.nps = std::atoll(value.c_str());
+        else if (w == "hashfull") liveInfo_.hashfullPermille = std::atoi(value.c_str());
+        else if (w == "time") liveInfo_.timeSeconds = std::atof(value.c_str()) / 1000.0;
+        upsert(w, value);
     }
 }
 
 void UciEngine::startSearch(const SearchLimits& limits) {
     if (status_ != EngineSessionStatus::Ready) return;
     liveInfo_ = EngineLiveInfo{};
+    infoStale_ = true;
     sendLine("position fen " + positionFen_);
 
     std::ostringstream go;
@@ -184,7 +210,7 @@ void UciEngine::startSearch(const SearchLimits& limits) {
     if (limits.depth > 0) go << " depth " << limits.depth;
     if (limits.nodes > 0) go << " nodes " << limits.nodes;
     if (limits.movetimeMs > 0) go << " movetime " << limits.movetimeMs;
-    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " movetime 5000";
+    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " infinite";
     sendLine(go.str());
     status_ = EngineSessionStatus::Searching;
 }
@@ -216,7 +242,13 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
     }
 }
 
-EngineResult UciEngine::search(const SearchLimits& limits) {
+void UciEngine::stopSearch() {
+    if (status_ == EngineSessionStatus::Searching) sendLine("stop");
+}
+
+EngineResult UciEngine::search(const SearchLimits& requested) {
+    SearchLimits limits = requested;
+    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) limits.movetimeMs = 5000;
     startSearch(limits);
     for (;;) {
         auto result = pollSearch(-1);

@@ -40,6 +40,7 @@ struct BoardHighlights {
     std::optional<Square> hintTo;
 };
 
+void invalidateFrame();
 void renderFrame(const AppContext& ctx, const Board& boardToShow, const BoardHighlights& highlights);
 
 }
