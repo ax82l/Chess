@@ -51,6 +51,19 @@ namespace {
         return ui::PieceShape::Normal;
     }
     std::string boolToString(bool v) { return v ? "true" : "false"; }
+    std::string timeSourceToString(EngineTimeSource s) {
+        switch (s) {
+            case EngineTimeSource::Engine: return "engine";
+            case EngineTimeSource::Ui:     return "ui";
+            case EngineTimeSource::Hybrid: return "hybrid";
+        }
+        return "engine";
+    }
+    EngineTimeSource timeSourceFromString(const std::string& s) {
+        if (s == "ui") return EngineTimeSource::Ui;
+        if (s == "hybrid") return EngineTimeSource::Hybrid;
+        return EngineTimeSource::Engine;
+    }
     bool boolFromString(const std::string& s, bool fallback) {
         if (s == "true" || s == "1") return true;
         if (s == "false" || s == "0") return false;
@@ -185,6 +198,8 @@ EngineGameSettings loadEngineSlotSettings(const std::string& slotKey) {
         auto d = values.find(prefix + "depth");
         auto t = values.find(prefix + "time");
         auto i = values.find(prefix + "info");
+        auto ts = values.find(prefix + "time_src");
+        if (ts != values.end()) result.timeSource = timeSourceFromString(ts->second);
         if (d != values.end()) result.depth = std::max(0, std::stoi(d->second));
         if (t != values.end()) result.thinkTimeMs = std::max(0, std::stoi(t->second));
         if (i != values.end()) result.showInfo = (i->second == "1");
@@ -198,6 +213,7 @@ bool saveEngineSlotSettings(const std::string& slotKey, const EngineGameSettings
     values[prefix + "depth"] = std::to_string(settings.depth);
     values[prefix + "time"] = std::to_string(settings.thinkTimeMs);
     values[prefix + "info"] = settings.showInfo ? "1" : "0";
+    values[prefix + "time_src"] = timeSourceToString(settings.timeSource);
     return writeAll(values);
 }
 

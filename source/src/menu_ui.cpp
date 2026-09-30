@@ -1,3 +1,22 @@
+// menu_ui.cpp
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "menu_ui.hpp"
 #include "settings_overlay.hpp"
 #include "ui_prompts.hpp"
@@ -88,11 +107,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
         return;
     }
 
-    std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
-    if (ctx.menu.modeSelection == GameMode::PvP) items.push_back("Flip board");
-    if (ctx.menu.modeSelection == GameMode::PvE) { items.push_back("Choose engine"); items.push_back("Play as"); }
-    if (ctx.menu.modeSelection == GameMode::EvE) { items.push_back("White engine"); items.push_back("Black engine"); }
-    items.push_back("Exit");
+    std::vector<ModeBarRow> items = modeBarRows(ctx.menu.modeSelection);
 
     if (kp.key == Key::Up) {
         if (ctx.menu.modeBarIndex <= 0) { ctx.menu.modeBarIndex = -1; return; }
@@ -106,40 +121,115 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const KeyPress&
     }
     if (kp.key != Key::Enter) return;
 
-    const std::string& item = items[ctx.menu.modeBarIndex];
-    if (item == "Play") {
-        if (ctx.menu.modeSelection == GameMode::PvP) {
-            router.tryHandle("/n", ctx, outcome);
-            ctx.currentGameMode = GameMode::PvP;
-            ctx.statusMessage = outcome.message;
+    ModeBarRow item = items[ctx.menu.modeBarIndex];
+    switch (item) {
+        case ModeBarRow::Play:
+            if (ctx.menu.modeSelection == GameMode::PvP) {
+                router.tryHandle("/n", ctx, outcome);
+                ctx.currentGameMode = GameMode::PvP;
+                ctx.statusMessage = outcome.message;
+                ctx.menu.subScreen = MenuSubScreen::None;
+            } else {
+                startEngineGame(ctx, router, ctx.menu.modeSelection);
+            }
+            break;
+        case ModeBarRow::GameRules:
+            ctx.menu.subScreen = MenuSubScreen::GameRules;
+            ctx.menu.gameRulesList.index = 0;
+            break;
+        case ModeBarRow::TimeControl:
+            ctx.menu.subScreen = MenuSubScreen::TimeControl;
+            ctx.menu.timeControlList.index = 0;
+            break;
+        case ModeBarRow::EditBoard:
+            ctx.whiteAtBottom = true;
+            ctx.editorPalette = EditorPalette{};
+            ctx.state = AppState::InEditor;
             ctx.menu.subScreen = MenuSubScreen::None;
-        } else {
-            startEngineGame(ctx, router, ctx.menu.modeSelection);
-        }
-    } else if (item == "Game rules") {
-        ctx.menu.subScreen = MenuSubScreen::GameRules;
-        ctx.menu.gameRulesList.index = 0;
-    } else if (item == "Edit board") {
-        ctx.whiteAtBottom = true;
-        ctx.editorPalette = EditorPalette{};
-        ctx.state = AppState::InEditor;
-        ctx.menu.subScreen = MenuSubScreen::None;
-        ctx.statusMessage = "Editor opened.";
-    } else if (item == "Flip board") {
-        ctx.autoFlipForMover = !ctx.autoFlipForMover;
-        ctx.statusMessage = std::string("Flip board: ") + (ctx.autoFlipForMover ? "on" : "off");
-    } else if (item == "Choose engine") {
-        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::PveOpponent);
-    } else if (item == "White engine") {
-        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveWhite);
-    } else if (item == "Black engine") {
-        openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveBlack);
-    } else if (item == "Play as") {
-        ctx.pveHumanIsWhite = !ctx.pveHumanIsWhite;
-        ctx.statusMessage = std::string("Playing as ") + (ctx.pveHumanIsWhite ? "White" : "Black") + ".";
-    } else if (item == "Exit") {
-        ctx.menu.subScreen = MenuSubScreen::None;
+            ctx.statusMessage = "Editor opened.";
+            break;
+        case ModeBarRow::FlipBoard:
+            ctx.autoFlipForMover = !ctx.autoFlipForMover;
+            ctx.statusMessage = std::string("Flip board: ") + (ctx.autoFlipForMover ? "on" : "off");
+            break;
+        case ModeBarRow::ChooseEngine:
+            openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::PveOpponent);
+            break;
+        case ModeBarRow::WhiteEngine:
+            openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveWhite);
+            break;
+        case ModeBarRow::BlackEngine:
+            openEnginePicker(ctx, EngineSettingsOverlay::PickTarget::EveBlack);
+            break;
+        case ModeBarRow::PlayAs:
+            ctx.pveHumanIsWhite = !ctx.pveHumanIsWhite;
+            ctx.statusMessage = std::string("Playing as ") + (ctx.pveHumanIsWhite ? "White" : "Black") + ".";
+            break;
+        case ModeBarRow::Exit:
+            ctx.menu.subScreen = MenuSubScreen::None;
+            break;
     }
+}
+
+void handleTimeControlKey(AppContext& ctx, const KeyPress& kp) {
+    TimeControlConfig& config = ctx.timeControl;
+    std::vector<TimeControlRow> rows = timeControlRows(config);
+    int itemCount = static_cast<int>(rows.size());
+    ctx.menu.timeControlList.index = std::min(ctx.menu.timeControlList.index, itemCount - 1);
+
+    if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::ModeSelect; return; }
+    if (kp.key == Key::Up)   { ctx.menu.timeControlList.move(-1, itemCount); return; }
+    if (kp.key == Key::Down) { ctx.menu.timeControlList.move(1, itemCount); return; }
+
+    bool left = (kp.key == Key::Left), right = (kp.key == Key::Right), enter = (kp.key == Key::Enter);
+    if (!left && !right && !enter) return;
+    int dir = right ? 1 : -1;
+
+    TimeControlRow row = rows[ctx.menu.timeControlList.index];
+    auto sideFor = [&](bool white) -> SideTimeSetting& { return white ? config.white : config.black; };
+
+    switch (row) {
+        case TimeControlRow::Clock:
+            config.timed = !config.timed;
+            break;
+        case TimeControlRow::Sides:
+            config.sameForBoth = !config.sameForBoth;
+            if (!config.sameForBoth) config.black = config.white;
+            break;
+        case TimeControlRow::WhitePreset:
+        case TimeControlRow::BlackPreset:
+            cycleTimeSetting(sideFor(row == TimeControlRow::WhitePreset), enter ? 1 : dir);
+            break;
+        case TimeControlRow::WhiteMinutes:
+        case TimeControlRow::BlackMinutes: {
+            SideTimeSetting& side = sideFor(row == TimeControlRow::WhiteMinutes);
+            if (enter) {
+                long long v = side.customMinutes;
+                if (!ui_prompts::promptBoundedLong(ctx, "Minutes", kMinCustomMinutes, kMaxCustomMinutes, v)) return;
+                side.customMinutes = v;
+            } else {
+                adjustCustomMinutes(side, dir);
+            }
+            break;
+        }
+        case TimeControlRow::WhiteIncrement:
+        case TimeControlRow::BlackIncrement: {
+            SideTimeSetting& side = sideFor(row == TimeControlRow::WhiteIncrement);
+            if (enter) {
+                long long v = side.customIncrementSec;
+                if (!ui_prompts::promptBoundedLong(ctx, "Increment in seconds", kMinCustomIncrementSec, kMaxCustomIncrementSec, v)) return;
+                side.customIncrementSec = v;
+            } else {
+                adjustCustomIncrement(side, dir);
+            }
+            break;
+        }
+        case TimeControlRow::Exit:
+            if (enter) ctx.menu.subScreen = MenuSubScreen::ModeSelect;
+            return;
+    }
+    int newCount = static_cast<int>(timeControlRows(config).size());
+    ctx.menu.timeControlList.index = std::min(ctx.menu.timeControlList.index, newCount - 1);
 }
 
 void handleThemeKey(AppContext& ctx, const KeyPress& kp) {
@@ -322,6 +412,15 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
         else ctx.statusMessage = "Draw declined.";
     } else if (purpose == ConfirmPurpose::ClearBoard) {
         if (yes) ctx.editorBoard.loadFEN("8/8/8/8/8/8/8/8 w - - 0 1");
+    } else if (purpose == ConfirmPurpose::ResetBoard) {
+        if (yes) {
+            ctx.editorBoard.setStartPosition();
+            ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromBoardSquare.reset();
+            ctx.editorPalette.armedFromPaletteCell.reset();
+            ctx.editorPalette.trashArmed = false;
+            ctx.statusMessage = "Board reset to the starting position.";
+        }
     }
 }
 

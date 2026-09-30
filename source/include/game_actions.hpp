@@ -23,24 +23,20 @@
 
 namespace chess {
 
-// Resets ctx.repetitionKeys to just the current ctx.board position. Call
-// this whenever ctx.board is replaced wholesale (new game).
 void resetRepetitionHistory(AppContext& ctx);
 
 void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves);
 void undoLastMove(AppContext& ctx);
 void redoLastMove(AppContext& ctx);
 
-// Drives PvE/EvE engine turns forward one step (non-blocking). Every move
-// the engine proposes is checked against the board's own legal-move list
-// before being played — the UI never plays a move just because an engine
-// said so.
+std::string boardLockReason(const AppContext& ctx);
+
+void updateClock(AppContext& ctx);
+
 void pumpEngineTurn(AppContext& ctx);
 
 void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode);
 
-// Ensures ctx.activeEngineSession is a live connection to the default
-// engine (Default slot). Used by /sendraw and as the Hint fallback in PvP.
 bool ensureDefaultEngineSession(AppContext& ctx, std::string& error);
 
 CommandOutcome runHint(AppContext& ctx);

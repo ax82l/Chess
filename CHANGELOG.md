@@ -1,6 +1,27 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p7] 2026-09-30
+
+### Added:
+- **Time control** for PvP, PvE and EvE (New Game -> Time control). Unlimited (no clock, the old behavior), or Timed with presets Bullet 1+0 / 2+1, Blitz 3+0 / 3+2 / 5+0 / 5+3, Rapid 10+0 / 10+5 / 15+10, or Custom minutes + increment seconds (any number up to 100,000, arrow keys or typed). White and Black can each have a completely different setting. When a clock reaches zero that side loses: "X wins on time". The clock display and all the maths live in the UI (`time_control.hpp/cpp`, `GameClock`); Undo/Redo restore the clock, and it is paused while a hint is being computed.
+- Engines in a timed game get `go wtime <ms> btime <ms>` (plus `winc`/`binc` when there is an increment) instead of relying on movetime alone. A slot's Depth / Think time still apply on top as caps. Unlimited keeps the old depth / think-time / `go infinite` behavior.
+- **Engine info time source** (Engine Settings, only visible while "Show engine info" is on): Engine time (from the engine's own `info time`), UI time (counted by the UI from search start to finish) or Hybrid (UI keeps counting and re-syncs to every real engine update). Saved per slot.
+- **Device detection** (`device_info.hpp/cpp`): logical threads, physical cores (where the OS exposes them) and RAM, shown at the top of Engine Settings. Threads and Hash now show `value  (engine min..device recommendation..engine max)`, e.g. `Hash: 512  (1..12,288..33,554,432)`. Recommendation = all logical threads / 75% of RAM, clamped to the engine's own range. Informational only, nothing is enforced. Large numbers in spin options are shown with thousands separators.
+- Editor: **Reset** button (with confirmation) restores the standard starting position.
+
+### Changed:
+- Menu cursor is now much clearer in every list: the selected row is bold + reverse video, the other rows are dimmed. Side panels (game/analysis) and the editor palette only dim while they have focus.
+- Theme screen title is now just "Theme".
+- All explanatory code comments (including those added in phase 6) removed; only the file name and the GPL header remain in each file.
+- New Game bar rows now come from one shared list (`modeBarRows`), like Game Rules.
+- Version string is now `0.4.0-dev-phase7`.
+
+### Fixed:
+- **Board control during the engine's turn.** In EvE the board is locked for the whole game. In PvE it is locked while the engine is thinking. This covers the cursor/keyboard path and typed moves (`processTypedLine` / `parseUserMove`), and also Undo/Redo and Hint while it is the engine's turn.
+- Resign in PvE always resigns the human side. Before, pressing Resign while the engine was on move made the engine resign; it is disabled in EvE.
+- Editor palette: a piece armed from the palette is now un-armed by pressing Enter on the same palette cell again (Trash behaves the same). Before, only pieces armed from the board could be cancelled this way.
+
 ## [0.4.0.p6] 2026-09-29
 
 ### Added:

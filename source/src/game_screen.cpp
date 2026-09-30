@@ -56,7 +56,10 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
 
         const std::string& item = labels[ctx.gameMenu.list.index];
         CommandOutcome outcome;
-        if (item == "Undo") {
+        std::string menuLock = boardLockReason(ctx);
+        if ((item == "Undo" || item == "Redo") && !menuLock.empty()) {
+            ctx.statusMessage = menuLock;
+        } else if (item == "Undo") {
             undoLastMove(ctx);
             ctx.statusMessage = "Move undone.";
             ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
@@ -97,6 +100,13 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
     }
     if (kp.key == Key::Escape) { ctx.selectedSquare.reset(); return; }
     if (kp.key != Key::Enter) return;
+
+    std::string lockReason = boardLockReason(ctx);
+    if (!lockReason.empty()) {
+        ctx.selectedSquare.reset();
+        ctx.statusMessage = lockReason;
+        return;
+    }
 
     if (!ctx.selectedSquare.has_value()) {
         Piece p = ctx.board.pieceAt(ctx.cursorSquare);
@@ -150,6 +160,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         if (kp.key == Key::Escape) {
             ctx.editorPalette.armedPiece.reset();
             ctx.editorPalette.armedFromBoardSquare.reset();
+            ctx.editorPalette.armedFromPaletteCell.reset();
             ctx.editorPalette.trashArmed = false;
             return;
         }
@@ -165,6 +176,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             if (!existing.isEmpty()) {
                 ctx.editorPalette.armedPiece = existing;
                 ctx.editorPalette.armedFromBoardSquare = ctx.cursorSquare;
+                ctx.editorPalette.armedFromPaletteCell.reset();
             }
             return;
         }
@@ -200,7 +212,7 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
         return;
     }
 
-    static const int rowWidth[3] = {6, 6, 6};
+    static const int rowWidth[3] = {6, 6, 7};
     if (kp.key == Key::Up) {
         if (ctx.editorPalette.row == 0) { ctx.editorPalette.focused = false; return; }
         ctx.editorPalette.row--;
@@ -226,8 +238,17 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             PieceType::KING, PieceType::QUEEN, PieceType::ROOK, PieceType::BISHOP, PieceType::KNIGHT, PieceType::PAWN
         };
         Color color = (row == 0) ? Color::WHITE : Color::BLACK;
+        bool sameCell = ctx.editorPalette.armedPiece.has_value() && !ctx.editorPalette.armedFromBoardSquare.has_value()
+                        && ctx.editorPalette.armedFromPaletteCell.has_value()
+                        && *ctx.editorPalette.armedFromPaletteCell == std::make_pair(row, col);
+        if (sameCell) {
+            ctx.editorPalette.armedPiece.reset();
+            ctx.editorPalette.armedFromPaletteCell.reset();
+            return;
+        }
         ctx.editorPalette.armedPiece = Piece{typesByCol[col], color};
         ctx.editorPalette.armedFromBoardSquare.reset();
+        ctx.editorPalette.armedFromPaletteCell = std::make_pair(row, col);
         ctx.editorPalette.trashArmed = false;
         return;
     }
@@ -235,16 +256,26 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
     CommandOutcome outcome;
     switch (col) {
         case 0:
+            if (ctx.editorPalette.trashArmed) {
+                ctx.editorPalette.trashArmed = false;
+                break;
+            }
             ctx.editorPalette.trashArmed = true;
             ctx.editorPalette.armedPiece.reset();
             ctx.editorPalette.armedFromBoardSquare.reset();
+            ctx.editorPalette.armedFromPaletteCell.reset();
             break;
         case 1:
             ctx.confirm.purpose = ConfirmPurpose::ClearBoard;
             ctx.confirm.prompt = "Clear the entire board?";
             ctx.confirm.index = 0;
             break;
-        case 2: {
+        case 2:
+            ctx.confirm.purpose = ConfirmPurpose::ResetBoard;
+            ctx.confirm.prompt = "Reset to the standard starting position?";
+            ctx.confirm.index = 0;
+            break;
+        case 3: {
             ui::BoardHighlights noHighlights;
             ui::renderFrame(ctx, ctx.editorBoard, noHighlights);
             std::cout << " Paste FEN: " << std::flush;
@@ -254,17 +285,17 @@ void handleEditorKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp)
             }
             break;
         }
-        case 3:
+        case 4:
             ctx.state = AppState::MainMenu;
             ctx.menu.subScreen = MenuSubScreen::ModeSelect;
             ctx.editorPalette = EditorPalette{};
             ctx.statusMessage = "Position saved. Press Play when ready.";
             break;
-        case 4:
+        case 5:
             ctx.editorCastling.active = true;
             ctx.editorCastling.list.index = 0;
             break;
-        case 5:
+        case 6:
             router.tryHandle("/exit", ctx, outcome);
             ctx.statusMessage = outcome.message;
             ctx.editorPalette = EditorPalette{};

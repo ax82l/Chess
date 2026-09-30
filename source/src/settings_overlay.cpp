@@ -1,3 +1,22 @@
+// settings_overlay.cpp
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "settings_overlay.hpp"
 #include "ui_prompts.hpp"
 #include "terminal_ui.hpp"
@@ -41,9 +60,6 @@ void assignPickedEngine(AppContext& ctx, PickTarget target, const std::string& i
     }
 }
 
-// Pushes a freshly-changed UCI option to every live session that happens to
-// be running this exact engine, so nothing keeps talking to it with a
-// stale value.
 void pushLiveOptionUpdate(AppContext& ctx, const std::string& engineId, const std::string& name, const std::string& value) {
     UciEngine* candidates[] = {
         ctx.activeEngineSession.get(), ctx.gameEngineWhite.get(),
@@ -149,7 +165,8 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
 
     EngineInfo* engine = ctx.engineManager.find(ui_.openEngineId);
     if (!engine) { ui_.pane = EngineSettingsPane::EngineList; return; }
-    constexpr int kSpecialRows = 3;
+    EngineGameSettings slotSettings = loadSlotSettings(slot);
+    const int kSpecialRows = slotSettings.showInfo ? 4 : 3;
     int rowCount = kSpecialRows + static_cast<int>(engine->options.size()) + 2;
 
     if (kp.key == Key::Escape) { ui_.pane = EngineSettingsPane::EngineList; return; }
@@ -157,7 +174,7 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
     if (kp.key == Key::Down) { ui_.optionList.move(1, rowCount); return; }
 
     if (ui_.optionList.index < kSpecialRows) {
-        EngineGameSettings gs = loadSlotSettings(slot);
+        EngineGameSettings gs = slotSettings;
         int row = ui_.optionList.index;
         bool left = (kp.key == Key::Left), right = (kp.key == Key::Right), enter = (kp.key == Key::Enter);
         if (!left && !right && !enter) return;
@@ -167,8 +184,10 @@ void handleSettingsKey(AppContext& ctx, const KeyPress& kp) {
         } else if (row == 1) {
             if (enter) { int v = gs.thinkTimeMs; if (!ui_prompts::promptNonNegativeInt(ctx, "Think time in ms (0 = unlimited)", v)) return; gs.thinkTimeMs = v; }
             else gs.thinkTimeMs = std::max(0, gs.thinkTimeMs + (right ? 100 : -100));
-        } else {
+        } else if (row == 2) {
             gs.showInfo = !gs.showInfo;
+        } else {
+            gs.timeSource = cycleEngineTimeSource(gs.timeSource, left ? -1 : 1);
         }
         saveSlotSettings(slot, gs);
         return;

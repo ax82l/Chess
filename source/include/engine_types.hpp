@@ -45,10 +45,27 @@ struct UciOptionSpec {
     std::vector<std::string> comboVars;
 };
 
+enum class EngineTimeSource { Engine, Ui, Hybrid };
+
+inline std::string engineTimeSourceLabel(EngineTimeSource source) {
+    switch (source) {
+        case EngineTimeSource::Engine: return "Engine time";
+        case EngineTimeSource::Ui:     return "UI time";
+        case EngineTimeSource::Hybrid: return "Hybrid";
+    }
+    return "Engine time";
+}
+
+inline EngineTimeSource cycleEngineTimeSource(EngineTimeSource source, int direction) {
+    int next = ((static_cast<int>(source) + direction) % 3 + 3) % 3;
+    return static_cast<EngineTimeSource>(next);
+}
+
 struct EngineGameSettings {
     int depth = 0;
     int thinkTimeMs = 0;
     bool showInfo = false;
+    EngineTimeSource timeSource = EngineTimeSource::Engine;
 };
 
 struct EngineInfo {

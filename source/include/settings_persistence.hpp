@@ -40,9 +40,6 @@ bool saveEngineOptionValue(const std::string& engineId, const std::string& optio
 
 bool pruneEngineOptions(const std::vector<std::string>& presentEngineIds);
 
-// Per-slot (role) Depth/Think time/Show info — see engine_slots.hpp. Kept
-// independent per role so e.g. the same engine chosen for both EvE sides
-// can still have different search settings for White and Black.
 EngineGameSettings loadEngineSlotSettings(const std::string& slotKey);
 bool saveEngineSlotSettings(const std::string& slotKey, const EngineGameSettings& settings);
 

@@ -23,12 +23,14 @@
 #include <map>
 #include <optional>
 #include <chrono>
+#include <utility>
 #include "board.hpp"
 #include "move.hpp"
 #include "app_state.hpp"
 #include "mate_finder.hpp"
 #include "engine_manager.hpp"
 #include "uci_engine.hpp"
+#include "time_control.hpp"
 #include <memory>
 
 namespace chess {
@@ -39,13 +41,14 @@ struct HistoryEntry {
     Color movedBy;
 
     UndoInfo undo;
+    ClockSnapshot clockBefore;
 };
 
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
 enum class GameMode { PvP, PvE, EvE };
 enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
 
-enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License, AnalysisSetup };
+enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License, AnalysisSetup, TimeControl };
 
 struct CursorList {
     int index = 0;
@@ -89,6 +92,7 @@ struct MenuNavState {
 
     bool aboutAtLicenseLink = false;
     CursorList analysisSetupList;
+    CursorList timeControlList;
 };
 
 enum class EngineSettingsPane { EngineList, OptionList };
@@ -103,7 +107,7 @@ struct EngineSettingsOverlay {
     PickTarget pickTarget = PickTarget::None;
 };
 
-enum class ConfirmPurpose { None, DrawOffer, ClearBoard };
+enum class ConfirmPurpose { None, DrawOffer, ClearBoard, ResetBoard };
 struct ConfirmDialog {
     ConfirmPurpose purpose = ConfirmPurpose::None;
     std::string prompt;
@@ -122,6 +126,7 @@ struct EditorPalette {
     int col = 0;
     std::optional<Piece> armedPiece;
     std::optional<Square> armedFromBoardSquare;
+    std::optional<std::pair<int, int>> armedFromPaletteCell;
     bool trashArmed = false;
 };
 
@@ -158,10 +163,10 @@ struct AppContext {
     std::unique_ptr<UciEngine> gameEngineWhite;
     std::unique_ptr<UciEngine> gameEngineBlack;
 
-    // Repetition keys, one per ply already played (index 0 = the position
-    // before any moves). Mirrors ctx.history/redoStack so it stays correct
-    // across undo/redo.
     std::vector<std::string> repetitionKeys;
+
+    TimeControlConfig timeControl;
+    GameClock clock;
 
     std::optional<Square> analysisHintFrom;
     std::optional<Square> analysisHintTo;
@@ -194,9 +199,6 @@ struct AppContext {
     CursorList analysisList;
     std::vector<HistoryEntry> analysisRedo;
     std::vector<std::string> analysisInfoLines;
-    // Cached eval text per ply index (key = analysisHistory.size() at the
-    // time it was computed), so navigating Back/Forward across a position
-    // you already evaluated doesn't need to ask the engine again.
     std::map<size_t, std::vector<std::string>> analysisEvalCache;
 
     std::string statusMessage;
@@ -204,9 +206,6 @@ struct AppContext {
     bool quitRequested = false;
 };
 
-// Single source of truth for which Game Rules rows exist for a given mode,
-// shared between the key handler and the renderer so they can never
-// disagree about row count/order (the old code computed this twice).
 enum class GameRuleRow { ShowLegalMoves, ShowAllLegalMoves, FiftyMove, Threefold, Hints, UndoRedo, Save, Load, Exit };
 
 inline std::vector<GameRuleRow> gameRulesRows(GameMode mode) {
@@ -223,6 +222,26 @@ inline std::vector<GameRuleRow> gameRulesRows(GameMode mode) {
     rows.push_back(GameRuleRow::Save);
     rows.push_back(GameRuleRow::Load);
     rows.push_back(GameRuleRow::Exit);
+    return rows;
+}
+
+enum class ModeBarRow {
+    Play, GameRules, TimeControl, EditBoard, FlipBoard,
+    ChooseEngine, PlayAs, WhiteEngine, BlackEngine, Exit
+};
+
+inline std::vector<ModeBarRow> modeBarRows(GameMode mode) {
+    std::vector<ModeBarRow> rows = {ModeBarRow::Play, ModeBarRow::GameRules, ModeBarRow::TimeControl, ModeBarRow::EditBoard};
+    if (mode == GameMode::PvP) rows.push_back(ModeBarRow::FlipBoard);
+    if (mode == GameMode::PvE) {
+        rows.push_back(ModeBarRow::ChooseEngine);
+        rows.push_back(ModeBarRow::PlayAs);
+    }
+    if (mode == GameMode::EvE) {
+        rows.push_back(ModeBarRow::WhiteEngine);
+        rows.push_back(ModeBarRow::BlackEngine);
+    }
+    rows.push_back(ModeBarRow::Exit);
     return rows;
 }
 

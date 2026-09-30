@@ -194,7 +194,11 @@ void UciEngine::parseInfoLine(const std::string& line) {
         else if (w == "nodes") liveInfo_.nodes = std::atoll(value.c_str());
         else if (w == "nps") liveInfo_.nps = std::atoll(value.c_str());
         else if (w == "hashfull") liveInfo_.hashfullPermille = std::atoi(value.c_str());
-        else if (w == "time") liveInfo_.timeSeconds = std::atof(value.c_str()) / 1000.0;
+        else if (w == "time") {
+            liveInfo_.timeSeconds = std::atof(value.c_str()) / 1000.0;
+            engineReportedMs_ = std::atoll(value.c_str());
+            engineReportedAt_ = std::chrono::steady_clock::now();
+        }
         upsert(w, value);
     }
 }
@@ -207,12 +211,26 @@ void UciEngine::startSearch(const SearchLimits& limits) {
 
     std::ostringstream go;
     go << "go";
+    if (limits.useClock) {
+        go << " wtime " << limits.whiteTimeMs << " btime " << limits.blackTimeMs;
+        if (limits.whiteIncMs > 0 || limits.blackIncMs > 0) {
+            go << " winc " << limits.whiteIncMs << " binc " << limits.blackIncMs;
+        }
+    }
     if (limits.depth > 0) go << " depth " << limits.depth;
     if (limits.nodes > 0) go << " nodes " << limits.nodes;
     if (limits.movetimeMs > 0) go << " movetime " << limits.movetimeMs;
-    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " infinite";
+    if (!limits.useClock && limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " infinite";
     sendLine(go.str());
     status_ = EngineSessionStatus::Searching;
+
+    searchStarted_ = true;
+    searchOpen_ = true;
+    stopSent_ = false;
+    searchStart_ = std::chrono::steady_clock::now();
+    searchEnd_ = searchStart_;
+    engineReportedMs_ = 0;
+    engineReportedAt_ = searchStart_;
 }
 
 std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
@@ -221,6 +239,7 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
         auto line = proc_.readLine(timeoutMs);
         if (!line) {
             if (proc_.hasExited()) {
+                closeSearchTimer();
                 status_ = EngineSessionStatus::Disconnected;
                 lastError_ = "Engine exited mid-search.";
                 return EngineResult{};
@@ -235,6 +254,7 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
             result.scoreCp = liveInfo_.scoreCp;
             result.scoreMate = liveInfo_.scoreMate;
             result.depthReached = liveInfo_.depth;
+            closeSearchTimer();
             status_ = EngineSessionStatus::Ready;
             return result;
         }
@@ -243,7 +263,31 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
 }
 
 void UciEngine::stopSearch() {
-    if (status_ == EngineSessionStatus::Searching) sendLine("stop");
+    if (status_ != EngineSessionStatus::Searching || stopSent_) return;
+    stopSent_ = true;
+    sendLine("stop");
+}
+
+void UciEngine::closeSearchTimer() {
+    if (!searchOpen_) return;
+    searchEnd_ = std::chrono::steady_clock::now();
+    searchOpen_ = false;
+}
+
+UciEngine::SteadyPoint UciEngine::searchClockEnd() const {
+    return searchOpen_ ? std::chrono::steady_clock::now() : searchEnd_;
+}
+
+long long UciEngine::uiElapsedMs() const {
+    if (!searchStarted_) return 0;
+    auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(searchClockEnd() - searchStart_).count();
+    return std::max(0LL, static_cast<long long>(elapsed));
+}
+
+long long UciEngine::hybridElapsedMs() const {
+    if (!searchStarted_) return 0;
+    auto sinceReport = std::chrono::duration_cast<std::chrono::milliseconds>(searchClockEnd() - engineReportedAt_).count();
+    return std::max(0LL, engineReportedMs_ + static_cast<long long>(sinceReport));
 }
 
 EngineResult UciEngine::search(const SearchLimits& requested) {
@@ -269,6 +313,7 @@ std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, i
 
 void UciEngine::quit() {
     if (status_ == EngineSessionStatus::Disconnected || status_ == EngineSessionStatus::NotStarted) return;
+    closeSearchTimer();
     sendLine("quit");
     proc_.terminate();
     status_ = EngineSessionStatus::Disconnected;
@@ -277,6 +322,7 @@ void UciEngine::quit() {
 bool UciEngine::alive() {
     if (status_ == EngineSessionStatus::Disconnected || status_ == EngineSessionStatus::Error) return false;
     if (proc_.hasExited()) {
+        closeSearchTimer();
         status_ = EngineSessionStatus::Disconnected;
         lastError_ = "Engine process is no longer running.";
         return false;

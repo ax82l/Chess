@@ -28,6 +28,7 @@
 #include "analysis.hpp"
 #include "settings_overlay.hpp"
 #include <algorithm>
+#include <chrono>
 #include <sstream>
 
 namespace chess {
@@ -92,7 +93,7 @@ namespace {
             Color mover = board.sideToMove();
             UndoInfo undo;
             board.makeMove(*matched, undo);
-            history.push_back(HistoryEntry{*matched, san, mover, undo});
+            history.push_back(HistoryEntry{*matched, san, mover, undo, ClockSnapshot{}});
             applied++;
         }
         std::ostringstream msg;
@@ -124,6 +125,7 @@ CommandRouter::CommandRouter() {
             ctx.selectedSquare.reset();
             ctx.currentGameMode = GameMode::PvP;
             ctx.state = AppState::InGame;
+            ctx.clock.configure(ctx.timeControl, ctx.board.sideToMove(), std::chrono::steady_clock::now());
             return {true, "New game started. White to move."};
         }
     });
@@ -138,6 +140,12 @@ CommandRouter::CommandRouter() {
                 return {false, "The game has already ended."};
             }
             Color resigning = ctx.board.sideToMove();
+            if (ctx.currentGameMode == GameMode::EvE) {
+                return {false, "Resigning isn't available in EvE."};
+            }
+            if (ctx.currentGameMode == GameMode::PvE) {
+                resigning = ctx.pveHumanIsWhite ? Color::WHITE : Color::BLACK;
+            }
             ctx.result = (resigning == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
             ctx.resultReason = "resignation";
             std::string winner = (resigning == Color::WHITE) ? "Black" : "White";
@@ -486,7 +494,7 @@ CommandRouter::CommandRouter() {
                 for (const HistoryEntry& h : ctx.history) {
                     UndoInfo undo;
                     ctx.analysisBoard.makeMove(h.move, undo);
-                    ctx.analysisHistory.push_back(HistoryEntry{h.move, h.san, h.movedBy, undo});
+                    ctx.analysisHistory.push_back(HistoryEntry{h.move, h.san, h.movedBy, undo, ClockSnapshot{}});
                 }
             } else {
                 ctx.analysisBoard.setStartPosition();

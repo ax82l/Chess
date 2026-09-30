@@ -57,7 +57,8 @@ std::string autoStatusLine(const AppContext& ctx, const Board& board, bool inChe
             case GameResult::DRAW: line = "Draw"; break;
             default: break;
         }
-        if (!ctx.resultReason.empty()) line += " (" + ctx.resultReason + ")";
+        if (ctx.resultReason == "time") line += " on time";
+        else if (!ctx.resultReason.empty()) line += " (" + ctx.resultReason + ")";
         return line;
     }
     std::string side = (board.sideToMove() == Color::WHITE) ? "White" : "Black";
@@ -69,6 +70,8 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
     CommandOutcome outcome;
     if (router.tryHandle(typed, ctx, outcome)) return outcome.message;
     if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING && !typed.empty()) {
+        std::string lockReason = boardLockReason(ctx);
+        if (!lockReason.empty()) return lockReason;
         auto matched = parseUserMove(typed, legalMoves, ctx.board);
         if (matched) {
             commitMove(ctx, *matched, legalMoves);
@@ -110,6 +113,7 @@ int main(int argc, char** argv) {
         }
 
         pumpEngineTurn(ctx);
+        updateClock(ctx);
 
         if (ctx.hintFrom.has_value() && std::chrono::steady_clock::now() >= ctx.hintExpiresAt) {
             ctx.hintFrom.reset();
@@ -218,15 +222,15 @@ int main(int argc, char** argv) {
                                                         : (ctx.gameEngineBlack != nullptr);
         }
         bool hintActive = ctx.hintFrom.has_value();
-        KeyPress kp = input::readKey((inThemeScreen || engineTurnActive || hintActive) ? 30 : -1, ctx.chatOpen);
+        bool clockActive = ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING
+                           && ctx.clock.enabled() && ctx.clock.running();
+        int pollMs = (inThemeScreen || engineTurnActive || hintActive) ? 30 : (clockActive ? 50 : -1);
+        KeyPress kp = input::readKey(pollMs, ctx.chatOpen);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
         needRedraw = true;
 
         if (ctx.chatOpen) {
-            // The command line stays open across commands — only Escape/Ctrl+C
-            // closes it — so several commands can be typed one after another
-            // without having to reopen it each time.
             if (kp.key == Key::Escape || kp.key == Key::CtrlC) {
                 ctx.chatOpen = false;
                 ctx.chatBuffer.clear();
@@ -268,6 +272,7 @@ int main(int argc, char** argv) {
                     }
                     break;
                 case MenuSubScreen::GameRules:  handleGameRulesKey(ctx, kp); break;
+                case MenuSubScreen::TimeControl: handleTimeControlKey(ctx, kp); break;
                 case MenuSubScreen::Help:       handleTextPageKey(ctx, kp, content::helpLines().size()); break;
                 case MenuSubScreen::About:      handleAboutKey(ctx, kp); break;
                 case MenuSubScreen::AnalysisSetup: handleAnalysisSetupKey(ctx, router, kp); break;

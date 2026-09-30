@@ -21,6 +21,10 @@
 #include "content_text.hpp"
 #include "engine_slots.hpp"
 #include "settings_overlay.hpp"
+#include "device_info.hpp"
+#include "number_format.hpp"
+#include "time_control.hpp"
+#include <chrono>
 #include <iostream>
 #include <sstream>
 #include <algorithm>
@@ -30,6 +34,10 @@ namespace chess::ui {
 namespace {
     constexpr const char* RESET = "\033[0m";
     constexpr const char* BOLD = "\033[1m";
+    constexpr const char* DIM = "\033[2m";
+    constexpr const char* REVERSE = "\033[7m";
+    constexpr const char* FG_DEFAULT = "\033[39m";
+    constexpr const char* FG_RED = "\033[31m";
     constexpr const char* HIDE_CURSOR = "\033[?25l";
     constexpr const char* SHOW_CURSOR = "\033[?25h";
     constexpr const char* ENTER_ALT_SCREEN = "\033[?1049h";
@@ -79,7 +87,39 @@ namespace {
     }
 
     std::string colorizeState(bool on) {
-        return on ? (std::string("\033[32m") + "ON" + RESET) : (std::string("\033[31m") + "OFF" + RESET);
+        return on ? (std::string("\033[32m") + "ON" + FG_DEFAULT) : (std::string(FG_RED) + "OFF" + FG_DEFAULT);
+    }
+
+    std::string styleSelected(const std::string& text) {
+        return std::string(BOLD) + REVERSE + text + RESET;
+    }
+
+    std::string styleDim(const std::string& text) {
+        return std::string(DIM) + text + RESET;
+    }
+
+    std::string menuItem(const std::string& label, bool selected) {
+        return selected ? ("  > " + styleSelected(label)) : ("    " + styleDim(label));
+    }
+
+    std::string panelItem(const std::string& label, bool panelFocused, bool selected) {
+        if (!panelFocused) return "  " + label;
+        return selected ? ("> " + styleSelected(label)) : ("  " + styleDim(label));
+    }
+
+    std::string spinLabel(const UciOptionSpec& spec, const std::string& value) {
+        std::string shown = value;
+        try { shown = withThousands(std::stoll(value)); } catch (...) {}
+        long long recommended = 0;
+        if (isThreadsOption(spec.name)) recommended = recommendedThreads(deviceInfo());
+        else if (isHashOption(spec.name)) recommended = recommendedHashMb(deviceInfo());
+        std::string range = withThousands(spec.min) + "..";
+        if (spec.max > spec.min && recommended > 0) {
+            recommended = std::clamp(recommended, static_cast<long long>(spec.min), static_cast<long long>(spec.max));
+            range += withThousands(recommended) + "..";
+        }
+        range += withThousands(spec.max);
+        return spec.name + ": " + shown + "  (" + range + ")";
     }
 
     std::string mainMenuItemLabel(MainMenuItem item) {
@@ -105,28 +145,44 @@ namespace {
     }
 
     std::vector<std::string> bottomBarItemsFor(const AppContext& ctx, GameMode mode) {
-        std::vector<std::string> items = {"Play", "Game rules", "Edit board"};
-        if (mode == GameMode::PvP) items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover));
-        if (mode == GameMode::PvE) {
-            std::string engineLabel = "Choose engine";
-            if (const EngineInfo* e = ctx.engineManager.find(ctx.pveEngineId)) {
-                engineLabel = "Engine: " + (e->queried ? e->displayName : e->id);
+        std::vector<std::string> items;
+        for (ModeBarRow row : modeBarRows(mode)) {
+            switch (row) {
+                case ModeBarRow::Play:        items.push_back("Play"); break;
+                case ModeBarRow::GameRules:   items.push_back("Game rules"); break;
+                case ModeBarRow::TimeControl: items.push_back("Time control: " + ctx.timeControl.summary()); break;
+                case ModeBarRow::EditBoard:   items.push_back("Edit board"); break;
+                case ModeBarRow::FlipBoard:   items.push_back("Flip board: " + colorizeState(ctx.autoFlipForMover)); break;
+                case ModeBarRow::ChooseEngine: {
+                    std::string engineLabel = "Choose engine";
+                    if (const EngineInfo* e = ctx.engineManager.find(ctx.pveEngineId)) {
+                        engineLabel = "Engine: " + (e->queried ? e->displayName : e->id);
+                    }
+                    items.push_back(engineLabel);
+                    break;
+                }
+                case ModeBarRow::PlayAs:
+                    items.push_back(std::string("Play as: ") + (ctx.pveHumanIsWhite ? "White" : "Black"));
+                    break;
+                case ModeBarRow::WhiteEngine: {
+                    std::string w = "White engine";
+                    if (const EngineInfo* e = ctx.engineManager.find(ctx.eveWhiteEngineId)) {
+                        w = "White: " + (e->queried ? e->displayName : e->id);
+                    }
+                    items.push_back(w);
+                    break;
+                }
+                case ModeBarRow::BlackEngine: {
+                    std::string b = "Black engine";
+                    if (const EngineInfo* e = ctx.engineManager.find(ctx.eveBlackEngineId)) {
+                        b = "Black: " + (e->queried ? e->displayName : e->id);
+                    }
+                    items.push_back(b);
+                    break;
+                }
+                case ModeBarRow::Exit:        items.push_back("Exit"); break;
             }
-            items.push_back(engineLabel);
-            items.push_back(std::string("Play as: ") + (ctx.pveHumanIsWhite ? "White" : "Black"));
         }
-        if (mode == GameMode::EvE) {
-            std::string w = "White engine", b = "Black engine";
-            if (const EngineInfo* e = ctx.engineManager.find(ctx.eveWhiteEngineId)) {
-                w = "White: " + (e->queried ? e->displayName : e->id);
-            }
-            if (const EngineInfo* e = ctx.engineManager.find(ctx.eveBlackEngineId)) {
-                b = "Black: " + (e->queried ? e->displayName : e->id);
-            }
-            items.push_back(w);
-            items.push_back(b);
-        }
-        items.push_back("Exit");
         return items;
     }
 
@@ -193,8 +249,7 @@ namespace {
         };
         for (MainMenuItem item : kItems) {
             bool selected = (item == ctx.menu.rootSelection);
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << mainMenuItemLabel(item)
-                << (selected ? RESET : "") << "\n";
+            out << menuItem(mainMenuItemLabel(item), selected) << "\n";
         }
         out << "\n";
     }
@@ -204,16 +259,16 @@ namespace {
         for (GameMode m : {GameMode::PvP, GameMode::PvE, GameMode::EvE}) {
             bool selected = (m == ctx.menu.modeSelection) && ctx.menu.modeBarIndex < 0;
             bool current = (m == ctx.menu.modeSelection);
-            if (selected) out << BOLD << "[" << gameModeLabel(m) << "]" << RESET;
+            if (selected) out << styleSelected("[" + gameModeLabel(m) + "]");
             else if (current) out << "[" << gameModeLabel(m) << "]";
-            else out << " " << gameModeLabel(m) << " ";
+            else out << styleDim(" " + gameModeLabel(m) + " ");
             out << "   ";
         }
         out << "\n\n";
         std::vector<std::string> items = bottomBarItemsFor(ctx, ctx.menu.modeSelection);
         for (size_t i = 0; i < items.size(); i++) {
             bool selected = (ctx.menu.modeBarIndex == static_cast<int>(i));
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << items[i] << (selected ? RESET : "") << "\n";
+            out << menuItem(items[i], selected) << "\n";
         }
     }
 
@@ -230,7 +285,7 @@ namespace {
             "Exit"
         };
 
-        out << " Theme  (preview: random mate-in-1, auto-playing)\n\n";
+        out << " Theme\n\n";
 
         const ThemePreviewState& preview = ctx.menu.themePreview;
         BoardHighlights previewHl;
@@ -251,7 +306,7 @@ namespace {
 
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.themeList.index);
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+            out << menuItem(labels[i], selected) << "\n";
         }
         if (ctx.menu.themeEditingField) {
             out << "\n Type a hex color and press Enter (Escape cancels): ";
@@ -270,6 +325,7 @@ namespace {
                 default:                      out << " Engine Settings\n\n"; break;
             }
             const auto& engines = ctx.engineManager.engines();
+            out << " " << deviceSummaryLine(deviceInfo()) << "\n\n";
             if (ui_.pickTarget != PickTarget::None) out << " Enter: select    Right: engine settings\n\n";
             else out << " Enter or Right: engine settings\n\n";
             if (engines.empty()) {
@@ -287,14 +343,14 @@ namespace {
                     && !ctx.activeEngineSession->alive()) {
                     label += "  — disconnected";
                 }
-                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                out << menuItem(label, selected) << "\n";
                 row++;
             }
             bool onRescan = (row == ui_.engineList.index);
-            out << (onRescan ? "  > " : "    ") << (onRescan ? BOLD : "") << "Rescan engines folder" << (onRescan ? RESET : "") << "\n";
+            out << menuItem("Rescan engines folder", onRescan) << "\n";
             row++;
             bool onExit = (row == ui_.engineList.index);
-            out << (onExit ? "  > " : "    ") << (onExit ? BOLD : "") << "Exit" << (onExit ? RESET : "") << "\n";
+            out << menuItem("Exit", onExit) << "\n";
         } else {
             const EngineInfo* engine = nullptr;
             for (const auto& e : ctx.engineManager.engines()) if (e.id == ui_.openEngineId) { engine = &e; break; }
@@ -302,7 +358,7 @@ namespace {
 
             out << " " << engine->displayName;
             if (!engine->author.empty()) out << "  —  " << engine->author;
-            out << "\n\n";
+            out << "\n " << deviceSummaryLine(deviceInfo()) << "\n\n";
             if (engine->options.empty()) {
                 out << " This engine advertises no configurable UCI options.\n\n";
             }
@@ -314,10 +370,11 @@ namespace {
                 "Think time (" + engineSlotLabel(slot) + "): " + (gs.thinkTimeMs == 0 ? std::string("unlimited") : std::to_string(gs.thinkTimeMs) + " ms"),
                 "Show engine info: " + colorizeState(gs.showInfo)
             };
+            if (gs.showInfo) specialLabels.push_back("Info time source: " + engineTimeSourceLabel(gs.timeSource));
             int row = 0;
             for (const std::string& label : specialLabels) {
                 bool selected = (row == ui_.optionList.index);
-                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                out << menuItem(label, selected) << "\n";
                 row++;
             }
             out << "\n";
@@ -330,7 +387,7 @@ namespace {
                         label = spec.name + ": " + colorizeState(value == "true");
                         break;
                     case UciOptionType::Spin:
-                        label = spec.name + ": " + value + "  (" + std::to_string(spec.min) + ".." + std::to_string(spec.max) + ")";
+                        label = spinLabel(spec, value);
                         break;
                     case UciOptionType::Combo:
                         label = spec.name + ": " + value + "  (Left/Right to cycle)";
@@ -342,7 +399,7 @@ namespace {
                         label = spec.name + ": " + value;
                         break;
                 }
-                out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << label << (selected ? RESET : "") << "\n";
+                out << menuItem(label, selected) << "\n";
                 row++;
             }
             bool onDefault = (row == ui_.optionList.index);
@@ -353,10 +410,10 @@ namespace {
                 defLabel = (engine->id == ctx.engineManager.defaultEngineId())
                     ? "Default engine (this one)" : "Set as default engine";
             }
-            out << (onDefault ? "  > " : "    ") << (onDefault ? BOLD : "") << defLabel << (onDefault ? RESET : "") << "\n";
+            out << menuItem(defLabel, onDefault) << "\n";
             row++;
             bool onBack = (row == ui_.optionList.index);
-            out << (onBack ? "  > " : "    ") << (onBack ? BOLD : "") << "Back" << (onBack ? RESET : "") << "\n";
+            out << menuItem("Back", onBack) << "\n";
         }
     }
 
@@ -383,12 +440,16 @@ namespace {
         out << " Game Rules\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.gameRulesList.index);
-            out << (selected ? "  > " : "    ") << labels[i] << "\n";
+            out << menuItem(labels[i], selected) << "\n";
         }
     }
 
+    std::string textButton(const std::string& label, bool selected) {
+        return selected ? (" " + styleSelected(label)) : (" " + styleDim(label));
+    }
+
     void renderTextPage(const AppContext& ctx, const std::vector<std::string>& lines, std::ostringstream& out) {
-        out << (ctx.menu.textAtExit ? BOLD : "") << " [ Exit ]" << (ctx.menu.textAtExit ? RESET : "") << "\n\n";
+        out << textButton("[ Exit ]", ctx.menu.textAtExit) << "\n\n";
         int maxScroll = std::max(0, static_cast<int>(lines.size()) - TEXT_PAGE_VIEWPORT);
         int top = std::clamp(ctx.menu.textScrollTop, 0, maxScroll);
         for (int i = 0; i < TEXT_PAGE_VIEWPORT; i++) {
@@ -399,36 +460,24 @@ namespace {
 
     void renderAboutScreen(const AppContext& ctx, std::ostringstream& out) {
         const auto& lines = content::aboutLines();
-        out << (ctx.menu.textAtExit ? BOLD : "") << " [ Exit ]" << (ctx.menu.textAtExit ? RESET : "") << "\n\n";
+        out << textButton("[ Exit ]", ctx.menu.textAtExit) << "\n\n";
         int maxScroll = std::max(0, static_cast<int>(lines.size()) - TEXT_PAGE_VIEWPORT);
         int top = std::clamp(ctx.menu.textScrollTop, 0, maxScroll);
         for (int i = 0; i < TEXT_PAGE_VIEWPORT; i++) {
             int idx = top + i;
             out << " " << (idx < static_cast<int>(lines.size()) ? lines[idx] : "") << "\n";
         }
-        out << "\n" << (ctx.menu.aboutAtLicenseLink ? BOLD : "")
-            << " [ View Full License ]" << (ctx.menu.aboutAtLicenseLink ? RESET : "") << "\n";
+        out << "\n" << textButton("[ View Full License ]", ctx.menu.aboutAtLicenseLink) << "\n";
     }
 
     void renderConfirm(const AppContext& ctx, std::ostringstream& out) {
         out << "\n\n   " << ctx.confirm.prompt << "\n\n   ";
-        out << (ctx.confirm.index == 0 ? BOLD : "") << (ctx.confirm.index == 0 ? "[Yes]" : " Yes ") << RESET << "   ";
-        out << (ctx.confirm.index == 1 ? BOLD : "") << (ctx.confirm.index == 1 ? "[No]" : " No ") << RESET << "\n";
+        out << (ctx.confirm.index == 0 ? styleSelected("[Yes]") : styleDim(" Yes ")) << "   ";
+        out << (ctx.confirm.index == 1 ? styleSelected("[No]") : styleDim(" No ")) << "\n";
     }
 
     void renderChatPromptSuffix(const AppContext& ctx, std::ostringstream& out) {
         if (ctx.chatOpen) out << "\n> " << ctx.chatBuffer << "_";
-    }
-
-    std::string withSeparators(long long v) {
-        std::string digits = std::to_string(v < 0 ? -v : v);
-        std::string result;
-        int count = 0;
-        for (int i = static_cast<int>(digits.size()) - 1; i >= 0; i--) {
-            result.insert(result.begin(), digits[i]);
-            if (++count % 3 == 0 && i > 0) result.insert(result.begin(), ',');
-        }
-        return v < 0 ? "-" + result : result;
     }
 
     std::string formatInfoValue(const std::string& key, const std::string& raw) {
@@ -443,14 +492,14 @@ namespace {
                 std::ostringstream s; s.setf(std::ios::fixed); s.precision(1);
                 if (v >= 1e6) { s << v / 1e6 << "M"; return s.str(); }
                 if (v >= 1e3) { s << v / 1e3 << "k"; return s.str(); }
-                return withSeparators(static_cast<long long>(v));
+                return withThousands(static_cast<long long>(v));
             }
             if (key == "hashfull" || key == "cpuload") {
                 std::ostringstream s; s.setf(std::ios::fixed); s.precision(0);
                 s << std::stod(raw) / 10.0 << "%";
                 return s.str();
             }
-            if (key == "nodes" || key == "tbhits" || key == "sbhits") return withSeparators(std::stoll(raw));
+            if (key == "nodes" || key == "tbhits" || key == "sbhits") return withThousands(std::stoll(raw));
         } catch (...) {}
         return raw;
     }
@@ -476,7 +525,8 @@ namespace {
         return padded + value;
     }
 
-    std::vector<std::string> engineInfoBlock(const std::string& sideName, const UciEngine& engine, bool engineIsBlack) {
+    std::vector<std::string> engineInfoBlock(const std::string& sideName, const UciEngine& engine, bool engineIsBlack,
+                                              EngineTimeSource timeSource) {
         std::vector<std::string> lines;
         lines.push_back(sideName + " - " + engine.name());
 
@@ -502,6 +552,18 @@ namespace {
                 }
                 continue;
             }
+            if (key == "time") {
+                std::optional<std::string> raw;
+                if (timeSource == EngineTimeSource::Engine) {
+                    if (const std::string* v = valueOf("time")) raw = *v;
+                } else if (engine.hasSearched()) {
+                    long long ms = (timeSource == EngineTimeSource::Ui) ? engine.uiElapsedMs() : engine.hybridElapsedMs();
+                    raw = std::to_string(ms);
+                }
+                if (raw) lines.push_back(infoRow(infoLabel(key), formatInfoValue(key, *raw)));
+                shown.push_back(key);
+                continue;
+            }
             if (const std::string* v = valueOf(key)) {
                 lines.push_back(infoRow(infoLabel(key), formatInfoValue(key, *v)));
                 shown.push_back(key);
@@ -514,6 +576,19 @@ namespace {
         return lines;
     }
 
+    std::string clockLine(const AppContext& ctx, Color side) {
+        auto now = std::chrono::steady_clock::now();
+        long long ms = ctx.clock.remainingMs(side, now);
+        bool active = ctx.result == GameResult::ONGOING && ctx.clock.running() && ctx.clock.turn() == side;
+        std::string label = (side == Color::WHITE) ? "White" : "Black";
+        std::string text = " " + label + "  " + formatClockMs(ms);
+        long long inc = ctx.clock.incrementMs(side);
+        if (inc > 0) text += "  " + formatIncrementMs(inc);
+        if (active) text = "\033[1m" + text + RESET;
+        if (ms <= 10000) text = std::string(FG_RED) + text + RESET;
+        return text + (active ? "  <" : "");
+    }
+
     void renderGameScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
         out << " Chess by ax82l  |  In Game\n\n";
 
@@ -521,8 +596,10 @@ namespace {
         std::vector<std::string> actionLabels = gameActionLabels(ctx);
         for (size_t i = 0; i < actionLabels.size(); i++) {
             bool selected = ctx.gameMenu.focused && ctx.gameMenu.list.index == static_cast<int>(i);
-            panel.push_back((selected ? "> " : "  ") + actionLabels[i]);
+            panel.push_back(panelItem(actionLabels[i], ctx.gameMenu.focused, selected));
         }
+        bool showClock = ctx.clock.enabled();
+        Color bottomSide = ctx.whiteAtBottom ? Color::WHITE : Color::BLACK;
         std::vector<std::vector<std::string>> infoBlocks;
         if (ctx.currentGameMode != GameMode::PvP) {
             auto addBlock = [&](const std::unique_ptr<UciEngine>& engine, const std::string& side, bool isBlack) {
@@ -530,14 +607,17 @@ namespace {
                 EngineSlot slot = (ctx.currentGameMode == GameMode::EvE)
                     ? (isBlack ? EngineSlot::EveBlack : EngineSlot::EveWhite)
                     : EngineSlot::Pve;
-                if (!loadSlotSettings(slot).showInfo) return;
-                infoBlocks.push_back(engineInfoBlock(side, *engine, isBlack));
+                EngineGameSettings slotSettings = loadSlotSettings(slot);
+                if (!slotSettings.showInfo) return;
+                infoBlocks.push_back(engineInfoBlock(side, *engine, isBlack, slotSettings.timeSource));
             };
             addBlock(ctx.gameEngineWhite, "White", false);
             addBlock(ctx.gameEngineBlack, "Black", true);
         }
 
+        if (showClock) out << clockLine(ctx, opposite(bottomSide)) << "\n\n";
         drawBoardGrid(ctx, board, hl, out, panel);
+        if (showClock) out << clockLine(ctx, bottomSide) << "\n\n";
 
         if (!infoBlocks.empty()) {
             constexpr size_t kColumnWidth = 36;
@@ -573,7 +653,7 @@ namespace {
             out << " Castling rights  (raw permissions — not tied to rook position)\n\n";
             for (size_t i = 0; i < labels.size(); i++) {
                 bool selected = (static_cast<int>(i) == ctx.editorCastling.list.index);
-                out << (selected ? "  > " : "    ") << labels[i] << "\n";
+                out << menuItem(labels[i], selected) << "\n";
             }
             if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
             return;
@@ -587,14 +667,16 @@ namespace {
             for (size_t c = 0; c < cells.size(); c++) {
                 bool selected = ctx.editorPalette.focused && ctx.editorPalette.row == row &&
                                 ctx.editorPalette.col == static_cast<int>(c);
-                out << (selected ? BOLD : "") << (selected ? "[" : " ") << cells[c]
-                    << (selected ? "]" : " ") << (selected ? RESET : "") << " ";
+                if (selected) out << styleSelected("[" + cells[c] + "]");
+                else if (ctx.editorPalette.focused) out << styleDim(" " + cells[c] + " ");
+                else out << " " << cells[c] << " ";
+                out << " ";
             }
             out << "\n";
         };
         rowLine(0, {"K","Q","R","B","N","P"});
         rowLine(1, {"k","q","r","b","n","p"});
-        rowLine(2, {"Trash","ClearAll","ImportFEN","Save","Castling","Exit"});
+        rowLine(2, {"Trash","ClearAll","Reset","ImportFEN","Save","Castling","Exit"});
 
         if (ctx.editorPalette.trashArmed) out << " Armed: Trash (Enter on a square removes its piece)\n";
         else if (ctx.editorPalette.armedPiece.has_value()) {
@@ -612,7 +694,7 @@ namespace {
         std::vector<std::string> labels = analysisActionLabels(ctx);
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = ctx.analysisMenuFocused && ctx.analysisList.index == static_cast<int>(i);
-            panel.push_back((selected ? "> " : "  ") + labels[i]);
+            panel.push_back(panelItem(labels[i], ctx.analysisMenuFocused, selected));
         }
         if (!ctx.analysisHistory.empty()) {
             panel.push_back("");
@@ -631,7 +713,65 @@ namespace {
         out << " Analysis\n\n";
         for (size_t i = 0; i < labels.size(); i++) {
             bool selected = (static_cast<int>(i) == ctx.menu.analysisSetupList.index);
-            out << (selected ? "  > " : "    ") << (selected ? BOLD : "") << labels[i] << (selected ? RESET : "") << "\n";
+            out << menuItem(labels[i], selected) << "\n";
+        }
+    }
+
+    std::vector<std::string> timeControlLabels(const AppContext& ctx) {
+        const TimeControlConfig& config = ctx.timeControl;
+        std::vector<std::string> labels;
+        std::string whitePrefix = config.sameForBoth ? "" : "White ";
+        std::string blackPrefix = "Black ";
+        for (TimeControlRow row : timeControlRows(config)) {
+            switch (row) {
+                case TimeControlRow::Clock:
+                    labels.push_back(std::string("Clock: ") + (config.timed ? "Timed" : "Unlimited"));
+                    break;
+                case TimeControlRow::Sides:
+                    labels.push_back(std::string("Time for: ") + (config.sameForBoth ? "Both sides the same" : "White and Black separately"));
+                    break;
+                case TimeControlRow::WhitePreset:
+                    labels.push_back((config.sameForBoth ? "Time: " : "White: ") + config.white.label());
+                    break;
+                case TimeControlRow::WhiteMinutes:
+                    labels.push_back("  " + whitePrefix + "Minutes: " + withThousands(config.white.customMinutes));
+                    break;
+                case TimeControlRow::WhiteIncrement:
+                    labels.push_back("  " + whitePrefix + "Increment: " + withThousands(config.white.customIncrementSec) + " s");
+                    break;
+                case TimeControlRow::BlackPreset:
+                    labels.push_back("Black: " + config.black.label());
+                    break;
+                case TimeControlRow::BlackMinutes:
+                    labels.push_back("  " + blackPrefix + "Minutes: " + withThousands(config.black.customMinutes));
+                    break;
+                case TimeControlRow::BlackIncrement:
+                    labels.push_back("  " + blackPrefix + "Increment: " + withThousands(config.black.customIncrementSec) + " s");
+                    break;
+                case TimeControlRow::Exit:
+                    labels.push_back("Exit");
+                    break;
+            }
+        }
+        return labels;
+    }
+
+    void renderTimeControlScreen(const AppContext& ctx, std::ostringstream& out) {
+        std::vector<std::string> labels = timeControlLabels(ctx);
+        out << " Time Control\n\n";
+        out << " Left/Right: change    Enter: type an exact value (Custom)\n\n";
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.menu.timeControlList.index);
+            out << menuItem(labels[i], selected) << "\n";
+        }
+        if (ctx.timeControl.timed) {
+            out << "\n Presets: ";
+            const auto& presets = timePresets();
+            for (size_t i = 0; i < presets.size(); i++) {
+                if (i) out << ", ";
+                out << presets[i].minutes << "+" << presets[i].incrementSec;
+            }
+            out << "  (minutes + seconds per move)\n";
         }
     }
 }
@@ -654,6 +794,7 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
             case MenuSubScreen::ModeSelect: renderModeSelect(ctx, out); break;
             case MenuSubScreen::Theme:      renderThemeScreen(ctx, out); break;
             case MenuSubScreen::GameRules:  renderGameRulesScreen(ctx, out); break;
+            case MenuSubScreen::TimeControl: renderTimeControlScreen(ctx, out); break;
             case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
             case MenuSubScreen::About:      renderAboutScreen(ctx, out); break;
             case MenuSubScreen::AnalysisSetup: renderAnalysisSetup(ctx, out); break;

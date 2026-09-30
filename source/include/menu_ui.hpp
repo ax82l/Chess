@@ -29,6 +29,7 @@ void handleModeSelectKey(AppContext& ctx, CommandRouter& router, const input::Ke
 void handleThemeKey(AppContext& ctx, const input::KeyPress& kp);
 void handleThemeFieldEdit(AppContext& ctx);
 void handleGameRulesKey(AppContext& ctx, const input::KeyPress& kp);
+void handleTimeControlKey(AppContext& ctx, const input::KeyPress& kp);
 void handleTextPageKey(AppContext& ctx, const input::KeyPress& kp, size_t lineCount);
 void handleAboutKey(AppContext& ctx, const input::KeyPress& kp);
 void handleLicenseKey(AppContext& ctx, const input::KeyPress& kp, size_t lineCount);

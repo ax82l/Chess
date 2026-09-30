@@ -1,3 +1,22 @@
+// game_actions.cpp
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "game_actions.hpp"
 #include "notation.hpp"
 #include "engine_slots.hpp"
@@ -12,13 +31,16 @@ void resetRepetitionHistory(AppContext& ctx) {
 }
 
 void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves) {
+    auto now = std::chrono::steady_clock::now();
     std::string san = moveToSAN(ctx.board, move, legalMoves);
     Color mover = ctx.board.sideToMove();
+    ClockSnapshot clockBefore = ctx.clock.snapshot(now);
     UndoInfo undo;
     ctx.board.makeMove(move, undo);
-    ctx.history.push_back(HistoryEntry{move, san, mover, undo});
+    ctx.history.push_back(HistoryEntry{move, san, mover, undo, clockBefore});
     ctx.redoStack.clear();
     ctx.repetitionKeys.push_back(ctx.board.positionKey());
+    ctx.clock.onMoveMade(mover, now);
 }
 
 void undoLastMove(AppContext& ctx) {
@@ -31,17 +53,50 @@ void undoLastMove(AppContext& ctx) {
     ctx.result = GameResult::ONGOING;
     ctx.resultReason.clear();
     ctx.selectedSquare.reset();
+    auto now = std::chrono::steady_clock::now();
+    ctx.clock.restore(entry.clockBefore, ctx.board.sideToMove(), now);
+    ctx.clock.resume(now);
 }
 
 void redoLastMove(AppContext& ctx) {
     if (ctx.redoStack.empty()) return;
     HistoryEntry entry = ctx.redoStack.back();
     ctx.redoStack.pop_back();
+    auto now = std::chrono::steady_clock::now();
+    ClockSnapshot clockBefore = ctx.clock.snapshot(now);
     UndoInfo freshUndo;
     ctx.board.makeMove(entry.move, freshUndo);
-    ctx.history.push_back(HistoryEntry{entry.move, entry.san, entry.movedBy, freshUndo});
+    ctx.history.push_back(HistoryEntry{entry.move, entry.san, entry.movedBy, freshUndo, clockBefore});
     ctx.repetitionKeys.push_back(ctx.board.positionKey());
     ctx.selectedSquare.reset();
+    ctx.clock.onMoveMade(entry.movedBy, now);
+}
+
+std::string boardLockReason(const AppContext& ctx) {
+    if (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING) return "";
+    if (ctx.currentGameMode == GameMode::EvE) {
+        return "EvE: both sides are engines - the board is locked.";
+    }
+    if (ctx.currentGameMode == GameMode::PvE) {
+        Color human = ctx.pveHumanIsWhite ? Color::WHITE : Color::BLACK;
+        if (ctx.board.sideToMove() != human) return "The engine is thinking - wait for its move.";
+    }
+    return "";
+}
+
+void updateClock(AppContext& ctx) {
+    if (ctx.state != AppState::InGame || !ctx.clock.enabled()) return;
+    auto now = std::chrono::steady_clock::now();
+    if (ctx.result != GameResult::ONGOING) {
+        ctx.clock.pause(now);
+        return;
+    }
+    if (ctx.clock.hasFlagged(now)) {
+        Color loser = ctx.clock.turn();
+        ctx.result = (loser == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
+        ctx.resultReason = "time";
+        ctx.clock.pause(now);
+    }
 }
 
 namespace {
@@ -73,6 +128,14 @@ void pumpEngineTurn(AppContext& ctx) {
         SearchLimits limits;
         limits.depth = settings.depth;
         limits.movetimeMs = settings.thinkTimeMs;
+        if (ctx.clock.enabled()) {
+            auto now = std::chrono::steady_clock::now();
+            limits.useClock = true;
+            limits.whiteTimeMs = ctx.clock.remainingMs(Color::WHITE, now);
+            limits.blackTimeMs = ctx.clock.remainingMs(Color::BLACK, now);
+            limits.whiteIncMs = ctx.clock.incrementMs(Color::WHITE);
+            limits.blackIncMs = ctx.clock.incrementMs(Color::BLACK);
+        }
         engine->startSearch(limits);
         return;
     }
@@ -149,6 +212,9 @@ CommandOutcome runHint(AppContext& ctx) {
     if (ctx.result != GameResult::ONGOING) {
         return {false, "The game is already over."};
     }
+    if (!boardLockReason(ctx).empty()) {
+        return {false, "Hints are only available on your own turn."};
+    }
 
     UciEngine* engine = nullptr;
     EngineGameSettings settings;
@@ -172,7 +238,9 @@ CommandOutcome runHint(AppContext& ctx) {
     SearchLimits limits;
     limits.depth = settings.depth;
     limits.movetimeMs = settings.thinkTimeMs;
+    ctx.clock.pause(std::chrono::steady_clock::now());
     EngineResult result = engine->search(limits);
+    ctx.clock.resume(std::chrono::steady_clock::now());
 
     if (!engine->alive()) {
         if (engine == ctx.activeEngineSession.get()) ctx.activeEngineSession.reset();

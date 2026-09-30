@@ -21,6 +21,7 @@
 #include "engine_interface.hpp"
 #include "engine_types.hpp"
 #include "process_pipe.hpp"
+#include <chrono>
 #include <optional>
 #include <cstdint>
 #include <utility>
@@ -84,6 +85,10 @@ public:
     void stopSearch();
     const std::vector<std::pair<std::string, std::string>>& infoFields() const { return infoFields_; }
 
+    bool hasSearched() const { return searchStarted_; }
+    long long uiElapsedMs() const;
+    long long hybridElapsedMs() const;
+
 private:
     EngineInfo info_;
     ChildProcess proc_;
@@ -94,8 +99,19 @@ private:
     std::vector<std::pair<std::string, std::string>> infoFields_;
     bool infoStale_ = false;
 
+    using SteadyPoint = std::chrono::steady_clock::time_point;
+    bool searchStarted_ = false;
+    bool searchOpen_ = false;
+    bool stopSent_ = false;
+    SteadyPoint searchStart_{};
+    SteadyPoint searchEnd_{};
+    long long engineReportedMs_ = 0;
+    SteadyPoint engineReportedAt_{};
+
     bool sendLine(const std::string& line);
     void parseInfoLine(const std::string& line);
+    void closeSearchTimer();
+    SteadyPoint searchClockEnd() const;
 };
 
 }

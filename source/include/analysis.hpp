@@ -24,16 +24,11 @@
 
 namespace chess {
 
-// Clears the transient per-position UI state (hint arrow, info panel) but
-// keeps the evaluation cache — Back/Forward restores a cached eval instead
-// of silently dropping it.
 void rebuildAnalysisAfterStep(AppContext& ctx);
 
 void analysisBack(AppContext& ctx);
 void analysisForward(AppContext& ctx);
 
-// Discards the whole analysis session's history/cache and starts clean —
-// call this whenever a brand new position is loaded (new analysis, FEN, SAN).
 void resetAnalysisSession(AppContext& ctx);
 
 void loadIntoAnalysis(AppContext& ctx, CommandRouter& router, bool isFen);
@@ -41,9 +36,6 @@ void loadIntoAnalysis(AppContext& ctx, CommandRouter& router, bool isFen);
 void handleAnalysisSetupKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp);
 void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp, const std::vector<Move>& legalMoves);
 
-// The /eval command body: runs the Analysis-slot engine on ctx.analysisBoard,
-// validates the suggested move against real legal moves, and caches the
-// result for the current ply so navigating away and back doesn't lose it.
 CommandOutcome runAnalysisEval(AppContext& ctx);
 
 }

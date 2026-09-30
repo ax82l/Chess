@@ -23,11 +23,10 @@
 
 namespace chess::ui_prompts {
 
-// Renders the current frame, prints `prompt` and reads one line of text.
 std::string promptLine(AppContext& ctx, const std::string& prompt, bool& cancelled);
 
-// Same, but parses a non-negative integer. Returns false (leaving `out`
-// untouched) if cancelled, empty, not a number, or negative.
 bool promptNonNegativeInt(AppContext& ctx, const std::string& prompt, int& out);
+
+bool promptBoundedLong(AppContext& ctx, const std::string& prompt, long long lo, long long hi, long long& out);
 
 }

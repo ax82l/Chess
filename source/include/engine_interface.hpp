@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #pragma once
+#include <cstdint>
 #include <string>
 #include <optional>
 
@@ -34,6 +35,12 @@ struct SearchLimits {
     int depth = 0;
     int movetimeMs = 0;
     int64_t nodes = 0;
+
+    bool useClock = false;
+    int64_t whiteTimeMs = 0;
+    int64_t blackTimeMs = 0;
+    int64_t whiteIncMs = 0;
+    int64_t blackIncMs = 0;
 };
 
 class IChessEngine {
