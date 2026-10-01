@@ -1,6 +1,30 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p8] 2026-10-01
+
+### Added:
+- **Promotion picker.** When a pawn is moved to the last rank with the cursor (game and analysis), a small chooser appears below the board: Queen / Rook / Bishop / Knight. Pick with Left/Right + Enter or the letters Q R B N; The choice is mandatory (Esc and Ctrl+C are ignored); to take the move back use Undo, if the game rules allow it. Typing the move as SAN (e.g. `e8=R`) never shows it, since the piece is already explicit. Previously the cursor always promoted to a Queen.
+
+### Fixed:
+- **Process safety.** SIGPIPE is ignored (a dead engine no longer kills the app), engine pipes are `O_CLOEXEC` (the second EvE engine no longer inherits the first one's fds), engine stderr goes to /dev/null, and SIGINT/SIGTERM/SIGHUP/SIGQUIT/SIGSEGV/SIGBUS/SIGFPE/SIGILL/SIGABRT restore the terminal before the process dies.
+- **Stale engine searches.** Game-end detection now runs before the engine is pumped and also inside `commitMove`. Game end, flag fall, undo, redo and new game abandon any running search; the late `bestmove` is counted and discarded, and a `boardGeneration` check stops an outdated move from being played.
+- **Castling ambiguity.** `Move::operator==` now distinguishes castling from a normal king move that shares the same from/to squares. The castling rules themselves (custom Chess960-style placement, rights granted by the user in the editor) are unchanged.
+- **Hints and Evaluate no longer block the UI.** They run as pending searches pumped from the main loop with a hard timeout (stop, then give up) and can be cancelled with Esc. `UciEngine::search()` refuses to run unless the engine is Ready and has a hard timeout.
+- **Repetition and FEN en passant.** The en-passant square is only part of `positionKey()`/`toFEN()` when a legal en-passant capture exists.
+- **Clock.** A move is refused (the mover loses on time) if the mover's flag already fell, so no increment is added after a flag. Undo restores the clock to the moment just before the undone move was made: time already spent on that move is not given back, the increment is taken back.
+- **Engine protocol.** Engines get `position fen <start> moves ...` (full history, so they see repetitions), `ucinewgame` on a new game and an `isready`/`readyok` handshake after `setoption`/`ucinewgame` and before `go`.
+- **Unplayable engine move** now ends the game ("illegal engine move") instead of leaving the board locked.
+- **FEN loading.** `Board::loadFEN` parses into a temporary board and commits only on success, so a failed load never leaves a half-overwritten board. Digits other than 1-8 and unknown piece letters are rejected, with a reason in the message. Nothing else about the position is checked: castling rights, en passant, kings and piece counts stay entirely up to the user.
+- `UciEngine::connect` no longer duplicates option specs; `info wdl` is parsed as one field; lower-ranked `multipv` lines are ignored.
+- Analysis of a finished game that began from an edited position now replays from that position instead of the standard one.
+- Settings are written to a temp file and renamed into place; newlines in values are flattened.
+
+### Changed:
+- Move generation uses make/unmake on one scratch board; game screen and analysis cache the legal-move list per `Board::revision()`; mate/stalemate detection uses `Board::hasLegalMoves()`.
+- CMake: `chess_core` static library, `-Wall -Wextra`, `-DCHESS_SANITIZE=ON` (ASan + UBSan), and a `tests/` suite (`ctest`). The suite always runs perft for the five standard positions and for pinned custom-castling positions, plus make/unmake FEN round trips for standard and custom castling.
+- Engines receive plain `position fen <current>` instead of a move list when the game contains a castling move that is not a standard two-square king move (custom castling), since UCI cannot express it.
+
 ## [0.4.0.p7] 2026-09-30
 
 ### Added:

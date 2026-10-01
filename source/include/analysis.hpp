@@ -34,8 +34,10 @@ void resetAnalysisSession(AppContext& ctx);
 void loadIntoAnalysis(AppContext& ctx, CommandRouter& router, bool isFen);
 
 void handleAnalysisSetupKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp);
+void analysisPlayMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves);
 void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp, const std::vector<Move>& legalMoves);
 
 CommandOutcome runAnalysisEval(AppContext& ctx);
+void finishAnalysisEval(AppContext& ctx, const std::string& fen, UciEngine& engine, const EngineResult& result, bool alive);
 
 }

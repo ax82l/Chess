@@ -28,6 +28,15 @@ Square moveCursor(Square cur, input::Key dir, bool whiteAtBottom);
 
 void handleGameKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp, const std::vector<Move>& legalMoves);
 
+// Opens the promotion picker if from->to is a promotion move in `legalMoves`.
+// Returns true when the picker was opened (the caller must not play a move).
+bool openPromotionPickerIfNeeded(AppContext& ctx, Square from, Square to,
+                                 const std::vector<Move>& legalMoves, bool inAnalysis);
+
+// Handles keys while ctx.promotion.active. `analysisLegalMoves` is used for analysis mode.
+void handlePromotionKey(AppContext& ctx, const input::KeyPress& kp,
+                        const std::vector<Move>& gameLegalMoves, const std::vector<Move>& analysisLegalMoves);
+
 void handleEditorKey(AppContext& ctx, CommandRouter& router, const input::KeyPress& kp);
 void handleEditorCastlingKey(AppContext& ctx, const input::KeyPress& kp);
 

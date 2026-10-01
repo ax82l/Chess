@@ -411,7 +411,7 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
         if (yes) { ctx.result = GameResult::DRAW; ctx.resultReason = "agreement"; }
         else ctx.statusMessage = "Draw declined.";
     } else if (purpose == ConfirmPurpose::ClearBoard) {
-        if (yes) ctx.editorBoard.loadFEN("8/8/8/8/8/8/8/8 w - - 0 1");
+        if (yes) ctx.editorBoard.clear();
     } else if (purpose == ConfirmPurpose::ResetBoard) {
         if (yes) {
             ctx.editorBoard.setStartPosition();

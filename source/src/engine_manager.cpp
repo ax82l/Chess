@@ -101,14 +101,13 @@ std::string EngineManager::detectPlatformFolderName() {
     auto isArm64 = [&] { return machine == "arm64" || machine == "aarch64"; };
     auto isArmv7 = [&] { return machine.rfind("armv7", 0) == 0 || machine == "arm"; };
     auto isRiscv64 = [&] { return machine == "riscv64"; };
-    auto isX86_64 = [&] { return machine == "x86_64" || machine == "amd64"; };
 
 #if defined(__ANDROID__)
     if (isArm64()) return "android_arm64";
     if (isArmv7()) return "android_armv7";
     return "android_arm64";
 #elif defined(__APPLE__)
-    (void)isRiscv64; (void)isX86_64;
+    (void)isRiscv64;
     return "macos";
 #elif defined(_WIN32)
     if (isArm64()) return "windows_arm64";

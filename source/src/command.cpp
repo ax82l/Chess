@@ -111,12 +111,16 @@ CommandRouter::CommandRouter() {
         false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
 
+            cancelPendingSearch(ctx, "");
             if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
             if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
             ctx.gameEngineWhite.reset();
             ctx.gameEngineBlack.reset();
+            if (ctx.activeEngineSession) ctx.activeEngineSession->markNewGame();
 
             ctx.board = ctx.editorBoard;
+            ctx.gameStartFen = ctx.board.toFEN();
+            ctx.boardGeneration++;
             ctx.history.clear();
             ctx.redoStack.clear();
             resetRepetitionHistory(ctx);
@@ -126,7 +130,8 @@ CommandRouter::CommandRouter() {
             ctx.currentGameMode = GameMode::PvP;
             ctx.state = AppState::InGame;
             ctx.clock.configure(ctx.timeControl, ctx.board.sideToMove(), std::chrono::steady_clock::now());
-            return {true, "New game started. White to move."};
+            refreshGameResult(ctx);
+            return {true, std::string("New game started. ") + (ctx.board.sideToMove() == Color::WHITE ? "White" : "Black") + " to move."};
         }
     });
 
@@ -193,8 +198,9 @@ CommandRouter::CommandRouter() {
         false, {AppState::MainMenu},
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.empty()) return {false, "Usage: /e <fen-string>"};
-            if (!ctx.editorBoard.loadFEN(joinFrom(args, 0))) {
-                return {false, "That FEN string couldn't be parsed."};
+            std::string fenError;
+            if (!ctx.editorBoard.loadFEN(joinFrom(args, 0), &fenError)) {
+                return {false, "Invalid FEN: " + fenError};
             }
             ctx.state = AppState::InEditor;
             return {true, "Position loaded into the editor."};
@@ -209,11 +215,12 @@ CommandRouter::CommandRouter() {
         [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
             if (args.empty()) return {false, "Usage: /ifen <fen-string>"};
             std::string fen = joinFrom(args, 0);
+            std::string fenError;
             if (ctx.state == AppState::InEditor) {
-                if (!ctx.editorBoard.loadFEN(fen)) return {false, "That FEN string couldn't be parsed."};
+                if (!ctx.editorBoard.loadFEN(fen, &fenError)) return {false, "Invalid FEN: " + fenError};
                 return {true, "Editor position updated."};
             }
-            if (!ctx.analysisBoard.loadFEN(fen)) return {false, "That FEN string couldn't be parsed."};
+            if (!ctx.analysisBoard.loadFEN(fen, &fenError)) return {false, "Invalid FEN: " + fenError};
             ctx.analysisHistory.clear();
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();
@@ -489,7 +496,7 @@ CommandRouter::CommandRouter() {
                 return {false, "Finish the current game first (resign, checkmate, etc.) before entering Analysis."};
             }
             if (ctx.state == AppState::InGame) {
-                ctx.analysisBoard.setStartPosition();
+                if (ctx.gameStartFen.empty() || !ctx.analysisBoard.loadFEN(ctx.gameStartFen)) ctx.analysisBoard.setStartPosition();
                 ctx.analysisHistory.clear();
                 for (const HistoryEntry& h : ctx.history) {
                     UndoInfo undo;

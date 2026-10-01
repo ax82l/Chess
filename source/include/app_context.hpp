@@ -44,6 +44,22 @@ struct HistoryEntry {
     ClockSnapshot clockBefore;
 };
 
+enum class PendingSearchKind { None, Hint, Eval };
+enum class PendingEngineRole { None, GameWhite, GameBlack, Default, Analysis };
+
+struct PendingSearch {
+    PendingSearchKind kind = PendingSearchKind::None;
+    PendingEngineRole role = PendingEngineRole::None;
+    uint64_t serial = 0;
+    std::string fen;
+    std::chrono::steady_clock::time_point stopAt{};
+    std::chrono::steady_clock::time_point giveUpAt{};
+    bool stopSent = false;
+    bool clockPaused = false;
+
+    bool active() const { return kind != PendingSearchKind::None; }
+};
+
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
 enum class GameMode { PvP, PvE, EvE };
 enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
@@ -115,6 +131,17 @@ struct ConfirmDialog {
     bool active() const { return purpose != ConfirmPurpose::None; }
 };
 
+// Shown when a cursor-driven move reaches the last rank with a pawn.
+// Typed SAN (e8=R) never opens it: the piece is already explicit.
+struct PromotionPicker {
+    bool active = false;
+    bool inAnalysis = false;
+    Square from = NO_SQUARE;
+    Square to = NO_SQUARE;
+    std::vector<PieceType> options;
+    int index = 0;
+};
+
 struct GameActionMenu {
     bool focused = false;
     CursorList list;
@@ -165,6 +192,11 @@ struct AppContext {
 
     std::vector<std::string> repetitionKeys;
 
+    std::string gameStartFen;
+    uint64_t boardGeneration = 0;
+    uint64_t engineSearchGeneration = 0;
+    PendingSearch pending;
+
     TimeControlConfig timeControl;
     GameClock clock;
 
@@ -180,6 +212,7 @@ struct AppContext {
     bool chatOpen = false;
     std::string chatBuffer;
     ConfirmDialog confirm;
+    PromotionPicker promotion;
 
     Square cursorSquare = 4;
     std::optional<Square> selectedSquare;

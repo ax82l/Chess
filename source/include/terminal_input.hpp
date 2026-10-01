@@ -50,6 +50,8 @@ private:
     void* savedTermios_ = nullptr;
 };
 
+void installTerminalRestoreHandlers();
+
 KeyPress readKey(int timeoutMs = -1, bool textMode = false);
 
 struct LineInput {

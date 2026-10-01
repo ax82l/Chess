@@ -19,12 +19,18 @@
   */
 #pragma once
 #include <array>
+#include <cstdint>
 #include <string>
 #include <vector>
 #include "chess_types.hpp"
 #include "move.hpp"
 
 namespace chess {
+
+inline uint64_t nextBoardRevision() {
+    static uint64_t counter = 0;
+    return ++counter;
+}
 
 struct UndoInfo {
     Move move;
@@ -41,26 +47,30 @@ public:
 
     void setStartPosition();
 
-    bool loadFEN(const std::string& fen);
+    void clear();
+
+    bool loadFEN(const std::string& fen, std::string* error = nullptr);
 
     std::string toFEN() const;
 
     Piece pieceAt(Square sq) const { return squares_[sq]; }
 
-    void setPiece(Square sq, Piece p) { squares_[sq] = p; }
+    void setPiece(Square sq, Piece p) { squares_[sq] = p; touch(); }
 
     bool castleRightWK() const { return castleWK_; }
     bool castleRightWQ() const { return castleWQ_; }
     bool castleRightBK() const { return castleBK_; }
     bool castleRightBQ() const { return castleBQ_; }
-    void setCastleRightWK(bool v) { castleWK_ = v; }
-    void setCastleRightWQ(bool v) { castleWQ_ = v; }
-    void setCastleRightBK(bool v) { castleBK_ = v; }
-    void setCastleRightBQ(bool v) { castleBQ_ = v; }
+    void setCastleRightWK(bool v) { castleWK_ = v; touch(); }
+    void setCastleRightWQ(bool v) { castleWQ_ = v; touch(); }
+    void setCastleRightBK(bool v) { castleBK_ = v; touch(); }
+    void setCastleRightBQ(bool v) { castleBQ_ = v; touch(); }
 
     Color sideToMove() const { return sideToMove_; }
 
     std::vector<Move> generateLegalMoves() const;
+
+    bool hasLegalMoves() const;
 
     void makeMove(const Move& move, UndoInfo& undo);
 
@@ -77,7 +87,20 @@ public:
 
     std::string positionKey() const;
 
+    uint64_t revision() const { return revision_; }
+
+    bool operator==(const Board& other) const;
+    bool operator!=(const Board& other) const { return !(*this == other); }
+
 private:
+    struct EmptyTag {};
+    explicit Board(EmptyTag) {}
+
+    void touch() { revision_ = nextBoardRevision(); }
+
+    bool parseFEN(const std::string& fen, std::string& error);
+    bool hasLegalEnPassant() const;
+
     std::array<Piece, 64> squares_{};
     Color sideToMove_ = Color::WHITE;
 
@@ -85,6 +108,7 @@ private:
     Square enPassantSquare_ = NO_SQUARE;
     int halfmoveClock_ = 0;
     int fullmoveNumber_ = 1;
+    uint64_t revision_ = 0;
 
     void generatePseudoLegalMoves(std::vector<Move>& out) const;
     void generatePawnMoves(Square from, std::vector<Move>& out) const;

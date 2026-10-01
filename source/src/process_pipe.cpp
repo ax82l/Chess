@@ -30,12 +30,42 @@
 
 namespace chess {
 
+namespace {
+    bool makeCloexecPipe(int fds[2]) {
+        if (pipe(fds) != 0) return false;
+        for (int i = 0; i < 2; i++) {
+            int flags = fcntl(fds[i], F_GETFD, 0);
+            if (flags < 0 || fcntl(fds[i], F_SETFD, flags | FD_CLOEXEC) != 0) {
+                close(fds[0]); close(fds[1]);
+                return false;
+            }
+        }
+        return true;
+    }
+
+    void ignoreSigpipe() {
+        static bool done = false;
+        if (done) return;
+        done = true;
+        struct sigaction action {};
+        action.sa_handler = SIG_IGN;
+        sigemptyset(&action.sa_mask);
+        sigaction(SIGPIPE, &action, nullptr);
+    }
+}
+
 ChildProcess::~ChildProcess() { terminate(); }
 
 bool ChildProcess::start(const std::string& path) {
+    ignoreSigpipe();
     int inPipe[2];
     int outPipe[2];
-    if (pipe(inPipe) != 0 || pipe(outPipe) != 0) {
+    if (!makeCloexecPipe(inPipe)) {
+        lastError_ = "Couldn't create pipes.";
+        return false;
+    }
+    if (!makeCloexecPipe(outPipe)) {
+        close(inPipe[0]); close(inPipe[1]);
         lastError_ = "Couldn't create pipes.";
         return false;
     }
@@ -52,6 +82,11 @@ bool ChildProcess::start(const std::string& path) {
 
         dup2(inPipe[0], STDIN_FILENO);
         dup2(outPipe[1], STDOUT_FILENO);
+        int devNull = open("/dev/null", O_WRONLY);
+        if (devNull >= 0) {
+            dup2(devNull, STDERR_FILENO);
+            if (devNull > STDERR_FILENO) close(devNull);
+        }
         close(inPipe[0]); close(inPipe[1]);
         close(outPipe[0]); close(outPipe[1]);
         execl(path.c_str(), path.c_str(), (char*)nullptr);

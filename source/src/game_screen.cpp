@@ -19,6 +19,9 @@
   */
 #include "game_screen.hpp"
 #include "game_actions.hpp"
+#include "analysis.hpp"
+#include "chess_types.hpp"
+#include <cctype>
 #include "terminal_ui.hpp"
 #include <algorithm>
 #include <iostream>
@@ -40,6 +43,69 @@ Square moveCursor(Square cur, Key dir, bool whiteAtBottom) {
     file = std::clamp(file, 0, 7);
     rank = std::clamp(rank, 0, 7);
     return makeSquare(file, rank);
+}
+
+bool openPromotionPickerIfNeeded(AppContext& ctx, Square from, Square to,
+                                 const std::vector<Move>& legalMoves, bool inAnalysis) {
+    std::vector<PieceType> options;
+    for (PieceType t : {PieceType::QUEEN, PieceType::ROOK, PieceType::BISHOP, PieceType::KNIGHT}) {
+        for (const Move& m : legalMoves) {
+            if (m.from == from && m.to == to && m.promotion == t) { options.push_back(t); break; }
+        }
+    }
+    if (options.empty()) return false;
+    ctx.promotion.active = true;
+    ctx.promotion.inAnalysis = inAnalysis;
+    ctx.promotion.from = from;
+    ctx.promotion.to = to;
+    ctx.promotion.options = std::move(options);
+    ctx.promotion.index = 0;
+    return true;
+}
+
+void handlePromotionKey(AppContext& ctx, const KeyPress& kp,
+                        const std::vector<Move>& gameLegalMoves, const std::vector<Move>& analysisLegalMoves) {
+    PromotionPicker& pk = ctx.promotion;
+    int n = static_cast<int>(pk.options.size());
+    if (n == 0) { pk = PromotionPicker{}; return; }
+
+    if (kp.key == Key::Left || kp.key == Key::Up)    { pk.index = (pk.index + n - 1) % n; return; }
+    if (kp.key == Key::Right || kp.key == Key::Down) { pk.index = (pk.index + 1) % n; return; }
+    // Deliberately no Escape / Ctrl+C: a promotion must be chosen. Taking the move
+    // back is Undo's job, and only when the game rules allow it.
+
+    PieceType picked = PieceType::NONE;
+    if (kp.key == Key::Enter) {
+        picked = pk.options[pk.index];
+    } else if (kp.key == Key::Char) {
+        char c = static_cast<char>(std::toupper(static_cast<unsigned char>(kp.ch)));
+        for (PieceType t : pk.options) if (pieceToChar(t) == c) picked = t;
+    }
+    if (picked == PieceType::NONE) return;
+
+    const bool inAnalysis = pk.inAnalysis;
+    const Square from = pk.from, to = pk.to;
+    pk = PromotionPicker{};
+
+    const std::vector<Move>& legalMoves = inAnalysis ? analysisLegalMoves : gameLegalMoves;
+    const Move* chosen = nullptr;
+    for (const Move& m : legalMoves) {
+        if (m.from == from && m.to == to && m.promotion == picked) { chosen = &m; break; }
+    }
+    if (!chosen) { ctx.selectedSquare.reset(); return; }
+
+    if (inAnalysis) {
+        analysisPlayMove(ctx, *chosen, legalMoves);
+        return;
+    }
+    std::string lockReason = boardLockReason(ctx);
+    if (!lockReason.empty()) {
+        ctx.selectedSquare.reset();
+        ctx.statusMessage = lockReason;
+        return;
+    }
+    commitMove(ctx, *chosen, legalMoves);
+    ctx.selectedSquare.reset();
 }
 
 void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, const std::vector<Move>& legalMoves) {
@@ -117,11 +183,11 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
     Square from = *ctx.selectedSquare;
     if (ctx.cursorSquare == from) { ctx.selectedSquare.reset(); return; }
 
+    if (openPromotionPickerIfNeeded(ctx, from, ctx.cursorSquare, legalMoves, false)) return;
+
     const Move* chosen = nullptr;
     for (const Move& m : legalMoves) {
-        if (m.from == from && m.to == ctx.cursorSquare) {
-            if (!chosen || m.promotion == PieceType::QUEEN) chosen = &m;
-        }
+        if (m.from == from && m.to == ctx.cursorSquare) { chosen = &m; break; }
     }
     if (chosen) {
         commitMove(ctx, *chosen, legalMoves);

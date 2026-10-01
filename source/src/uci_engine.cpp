@@ -84,6 +84,10 @@ namespace {
 
 bool UciEngine::connect(int handshakeTimeoutMs) {
     status_ = EngineSessionStatus::Handshaking;
+    info_.options.clear();
+    staleBestmoves_ = 0;
+    needsSync_ = false;
+    newGamePending_ = true;
     if (!proc_.start(info_.path)) {
         status_ = EngineSessionStatus::Error;
         lastError_ = "Couldn't launch '" + info_.path + "': " + proc_.lastError();
@@ -150,14 +154,54 @@ void UciEngine::setOption(const std::string& optName, const std::string& value) 
     }
     if (isButton) sendLine("setoption name " + optName);
     else sendLine("setoption name " + optName + " value " + value);
+    needsSync_ = true;
 }
 
 void UciEngine::setPosition(const std::string& fen) {
-    positionFen_ = fen;
+    positionCommand_ = "position fen " + fen;
+}
+
+void UciEngine::setPositionWithMoves(const std::string& startFen, const std::vector<std::string>& uciMoves) {
+    std::string command = "position fen " + startFen;
+    if (!uciMoves.empty()) {
+        command += " moves";
+        for (const std::string& move : uciMoves) command += " " + move;
+    }
+    positionCommand_ = command;
+}
+
+bool UciEngine::syncReady(int timeoutMs) {
+    if (status_ != EngineSessionStatus::Ready) return false;
+    if (!sendLine("isready")) return false;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeoutMs);
+    for (;;) {
+        int remaining = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            deadline - std::chrono::steady_clock::now()).count());
+        if (remaining <= 0) {
+            status_ = EngineSessionStatus::Error;
+            lastError_ = "Engine did not answer 'isready' in time.";
+            return false;
+        }
+        auto line = proc_.readLine(remaining);
+        if (!line) {
+            if (proc_.hasExited()) {
+                status_ = EngineSessionStatus::Disconnected;
+                lastError_ = "Engine exited while syncing.";
+                return false;
+            }
+            continue;
+        }
+        if (*line == "readyok") { needsSync_ = false; return true; }
+        if (line->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) staleBestmoves_--;
+    }
 }
 
 void UciEngine::parseInfoLine(const std::string& line) {
     std::vector<std::string> words = splitWords(line);
+    for (size_t i = 1; i + 1 < words.size(); i++) {
+        if (words[i] == "pv" || words[i] == "string") break;
+        if (words[i] == "multipv" && words[i + 1] != "1") return;
+    }
     if (infoStale_) { infoFields_.clear(); infoStale_ = false; }
 
     auto upsert = [&](const std::string& key, const std::string& value) {
@@ -180,6 +224,12 @@ void UciEngine::parseInfoLine(const std::string& line) {
                 liveInfo_.scoreMate = std::atoi(words[++i].c_str());
                 liveInfo_.scoreCp.reset();
             }
+            continue;
+        }
+        if (w == "wdl") {
+            if (i + 3 >= words.size()) break;
+            upsert("wdl", words[i + 1] + "/" + words[i + 2] + "/" + words[i + 3]);
+            i += 3;
             continue;
         }
         if (w == "lowerbound" || w == "upperbound" || w == "multipv" || w == "currmovenumber") {
@@ -205,9 +255,15 @@ void UciEngine::parseInfoLine(const std::string& line) {
 
 void UciEngine::startSearch(const SearchLimits& limits) {
     if (status_ != EngineSessionStatus::Ready) return;
+    if (newGamePending_) {
+        newGamePending_ = false;
+        if (!sendLine("ucinewgame")) return;
+        needsSync_ = true;
+    }
+    if (needsSync_ && !syncReady()) return;
     liveInfo_ = EngineLiveInfo{};
     infoStale_ = true;
-    sendLine("position fen " + positionFen_);
+    if (!sendLine(positionCommand_.empty() ? std::string("position startpos") : positionCommand_)) return;
 
     std::ostringstream go;
     go << "go";
@@ -221,8 +277,9 @@ void UciEngine::startSearch(const SearchLimits& limits) {
     if (limits.nodes > 0) go << " nodes " << limits.nodes;
     if (limits.movetimeMs > 0) go << " movetime " << limits.movetimeMs;
     if (!limits.useClock && limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) go << " infinite";
-    sendLine(go.str());
+    if (!sendLine(go.str())) return;
     status_ = EngineSessionStatus::Searching;
+    searchSerial_++;
 
     searchStarted_ = true;
     searchOpen_ = true;
@@ -246,8 +303,13 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
             }
             return std::nullopt;
         }
-        if (line->rfind("info ", 0) == 0) { parseInfoLine(*line); timeoutMs = 0; continue; }
+        if (line->rfind("info ", 0) == 0) {
+            if (staleBestmoves_ == 0) parseInfoLine(*line);
+            timeoutMs = 0;
+            continue;
+        }
         if (line->rfind("bestmove", 0) == 0) {
+            if (staleBestmoves_ > 0) { staleBestmoves_--; timeoutMs = 0; continue; }
             EngineResult result;
             std::vector<std::string> words = splitWords(*line);
             if (words.size() >= 2) result.bestMoveUci = words[1];
@@ -266,6 +328,19 @@ void UciEngine::stopSearch() {
     if (status_ != EngineSessionStatus::Searching || stopSent_) return;
     stopSent_ = true;
     sendLine("stop");
+}
+
+void UciEngine::abandonSearch() {
+    if (status_ != EngineSessionStatus::Searching) return;
+    if (!stopSent_) {
+        stopSent_ = true;
+        sendLine("stop");
+    }
+    closeSearchTimer();
+    if (status_ == EngineSessionStatus::Searching) {
+        staleBestmoves_++;
+        status_ = EngineSessionStatus::Ready;
+    }
 }
 
 void UciEngine::closeSearchTimer() {
@@ -291,12 +366,30 @@ long long UciEngine::hybridElapsedMs() const {
 }
 
 EngineResult UciEngine::search(const SearchLimits& requested) {
+    if (status_ != EngineSessionStatus::Ready) return EngineResult{};
     SearchLimits limits = requested;
     if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) limits.movetimeMs = 5000;
+    int hardMs = searchHardTimeoutMs(limits);
     startSearch(limits);
+    if (status_ != EngineSessionStatus::Searching) return EngineResult{};
+
+    auto stopAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(hardMs);
+    bool stopped = false;
+    std::chrono::steady_clock::time_point giveUpAt{};
     for (;;) {
-        auto result = pollSearch(-1);
+        auto result = pollSearch(50);
         if (result) return *result;
+        if (status_ != EngineSessionStatus::Searching) return EngineResult{};
+        auto now = std::chrono::steady_clock::now();
+        if (!stopped && now >= stopAt) {
+            stopSearch();
+            stopped = true;
+            giveUpAt = now + std::chrono::milliseconds(2000);
+        } else if (stopped && now >= giveUpAt) {
+            abandonSearch();
+            lastError_ = "Engine did not answer 'stop' in time.";
+            return EngineResult{};
+        }
     }
 }
 
@@ -306,6 +399,7 @@ std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, i
     for (;;) {
         auto reply = proc_.readLine(windowMs);
         if (!reply) break;
+        if (reply->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) staleBestmoves_--;
         collected.push_back(*reply);
     }
     return collected;

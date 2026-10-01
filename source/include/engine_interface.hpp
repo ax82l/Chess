@@ -35,6 +35,7 @@ struct SearchLimits {
     int depth = 0;
     int movetimeMs = 0;
     int64_t nodes = 0;
+    int hardTimeoutMs = 0;
 
     bool useClock = false;
     int64_t whiteTimeMs = 0;
@@ -42,6 +43,12 @@ struct SearchLimits {
     int64_t whiteIncMs = 0;
     int64_t blackIncMs = 0;
 };
+
+inline int searchHardTimeoutMs(const SearchLimits& limits) {
+    if (limits.hardTimeoutMs > 0) return limits.hardTimeoutMs;
+    if (limits.movetimeMs > 0) return limits.movetimeMs + 10000;
+    return 120000;
+}
 
 class IChessEngine {
 public:

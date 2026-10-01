@@ -40,7 +40,9 @@ struct Move {
     bool isCapture() const { return capturedPiece != PieceType::NONE || isEnPassant; }
 
     bool operator==(const Move& other) const {
-        return from == other.from && to == other.to && promotion == other.promotion;
+        return from == other.from && to == other.to && promotion == other.promotion
+            && isCastleKingside == other.isCastleKingside
+            && isCastleQueenside == other.isCastleQueenside;
     }
 };
 

@@ -19,6 +19,7 @@
   */
 #include <algorithm>
 #include <cctype>
+#include <csignal>
 #include <iostream>
 #include <string>
 #include "app_context.hpp"
@@ -65,6 +66,22 @@ std::string autoStatusLine(const AppContext& ctx, const Board& board, bool inChe
     return inCheck ? ("Check, " + side + " to move") : (side + " to move");
 }
 
+struct LegalMoveCache {
+    uint64_t revision = 0;
+    bool valid = false;
+    std::vector<Move> moves;
+};
+
+const std::vector<Move>& cachedLegalMoves(LegalMoveCache& cache, const Board& board, bool annotate) {
+    if (!cache.valid || cache.revision != board.revision()) {
+        cache.moves = board.generateLegalMoves();
+        if (annotate) annotateCheckFlags(board, cache.moves);
+        cache.revision = board.revision();
+        cache.valid = true;
+    }
+    return cache.moves;
+}
+
 std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::vector<Move>& legalMoves,
                               const std::string& typed) {
     CommandOutcome outcome;
@@ -86,6 +103,8 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
 }
 
 int main(int argc, char** argv) {
+    std::signal(SIGPIPE, SIG_IGN);
+    input::installTerminalRestoreHandlers();
     AppContext ctx;
     CommandRouter router;
     loadSettings(ctx.settings);
@@ -96,6 +115,8 @@ int main(int argc, char** argv) {
     input::RawModeGuard rawGuard;
 
     bool needRedraw = true;
+    LegalMoveCache gameMoveCache;
+    LegalMoveCache analysisMoveCache;
     std::string stickyStatus;
     std::chrono::steady_clock::time_point stickyUntil;
     while (!ctx.quitRequested) {
@@ -112,8 +133,11 @@ int main(int argc, char** argv) {
             ctx.whiteAtBottom = (ctx.board.sideToMove() == Color::WHITE);
         }
 
-        pumpEngineTurn(ctx);
         updateClock(ctx);
+        if (ctx.state == AppState::InGame) refreshGameResult(ctx);
+        pumpEngineTurn(ctx);
+        pumpPendingSearch(ctx);
+        if (ctx.state == AppState::InGame) refreshGameResult(ctx);
 
         if (ctx.hintFrom.has_value() && std::chrono::steady_clock::now() >= ctx.hintExpiresAt) {
             ctx.hintFrom.reset();
@@ -121,8 +145,7 @@ int main(int argc, char** argv) {
         }
 
         if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
-            legalMoves = ctx.board.generateLegalMoves();
-            annotateCheckFlags(ctx.board, legalMoves);
+            legalMoves = cachedLegalMoves(gameMoveCache, ctx.board, true);
 
             if (!ctx.history.empty()) {
                 highlights.lastMoveFrom = ctx.history.back().move.from;
@@ -142,31 +165,10 @@ int main(int argc, char** argv) {
             }
             if (!ctx.gameMenu.focused) highlights.cursorSquare = ctx.cursorSquare;
             highlights.selectedSquare = ctx.selectedSquare;
-
-            if (legalMoves.empty()) {
-                if (inCheck) {
-                    ctx.result = (ctx.board.sideToMove() == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
-                    ctx.resultReason = "checkmate";
-                } else {
-                    ctx.result = GameResult::DRAW;
-                    ctx.resultReason = "stalemate";
-                }
-            } else if (ctx.rules.fiftyMoveRule && ctx.board.halfmoveClock() >= 100) {
-                ctx.result = GameResult::DRAW;
-                ctx.resultReason = "fifty-move rule";
-            } else if (ctx.rules.threefoldRepetition) {
-                std::string key = ctx.board.positionKey();
-                int occurrences = 0;
-                for (const std::string& k : ctx.repetitionKeys) if (k == key) occurrences++;
-                if (occurrences >= 3) {
-                    ctx.result = GameResult::DRAW;
-                    ctx.resultReason = "threefold repetition";
-                }
-            }
         } else if (ctx.state == AppState::InEditor) {
             if (!ctx.editorPalette.focused) highlights.cursorSquare = ctx.cursorSquare;
         } else if (ctx.state == AppState::InAnalysis) {
-            analysisLegalMoves = ctx.analysisBoard.generateLegalMoves();
+            analysisLegalMoves = cachedLegalMoves(analysisMoveCache, ctx.analysisBoard, false);
 
             if (!ctx.analysisHistory.empty()) {
                 highlights.lastMoveFrom = ctx.analysisHistory.back().move.from;
@@ -221,7 +223,7 @@ int main(int argc, char** argv) {
             engineTurnActive = (mover == Color::WHITE) ? (ctx.gameEngineWhite != nullptr)
                                                         : (ctx.gameEngineBlack != nullptr);
         }
-        bool hintActive = ctx.hintFrom.has_value();
+        bool hintActive = ctx.hintFrom.has_value() || ctx.pending.active();
         bool clockActive = ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING
                            && ctx.clock.enabled() && ctx.clock.running();
         int pollMs = (inThemeScreen || engineTurnActive || hintActive) ? 30 : (clockActive ? 50 : -1);
@@ -248,6 +250,16 @@ int main(int argc, char** argv) {
             continue;
         }
 
+        if (ctx.promotion.active) {
+            bool stale = (ctx.promotion.inAnalysis ? ctx.state != AppState::InAnalysis
+                                                   : (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING));
+            if (stale) { ctx.promotion = PromotionPicker{}; ctx.selectedSquare.reset(); }
+            else { handlePromotionKey(ctx, kp, legalMoves, analysisLegalMoves); continue; }
+        }
+        if (ctx.pending.active() && (kp.key == Key::Escape || kp.key == Key::CtrlC)) {
+            cancelPendingSearch(ctx, "Search cancelled.");
+            continue;
+        }
         if (ctx.confirm.active()) { handleConfirmKey(ctx, kp); continue; }
         if (kp.key == Key::OpenCommandLine) { ctx.chatOpen = true; continue; }
         if (kp.key == Key::CtrlC) {

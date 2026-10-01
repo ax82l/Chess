@@ -19,8 +19,11 @@
   */
 #include "settings_persistence.hpp"
 #include "color_theme.hpp"
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <fcntl.h>
+#include <unistd.h>
 #include <algorithm>
 #include <sstream>
 #include <map>
@@ -85,13 +88,41 @@ namespace {
         return values;
     }
 
+    std::string sanitizeValue(const std::string& v) {
+        std::string out;
+        out.reserve(v.size());
+        for (char c : v) {
+            if (c == '\n' || c == '\r') out += ' ';
+            else out += c;
+        }
+        return out;
+    }
+
     bool writeAll(const KV& values) {
         std::string path = settingsFilePath();
         if (path.empty()) return false;
-        std::ofstream out(path, std::ios::trunc);
-        if (!out.is_open()) return false;
-        for (const auto& [k, v] : values) out << k << "=" << v << "\n";
-        return out.good();
+        std::string tmpPath = path + ".tmp." + std::to_string(static_cast<long>(getpid()));
+        {
+            std::ofstream out(tmpPath, std::ios::trunc);
+            if (!out.is_open()) return false;
+            for (const auto& [k, v] : values) out << sanitizeValue(k) << "=" << sanitizeValue(v) << "\n";
+            out.flush();
+            if (!out.good()) {
+                out.close();
+                std::remove(tmpPath.c_str());
+                return false;
+            }
+        }
+        int fd = open(tmpPath.c_str(), O_RDONLY);
+        if (fd >= 0) {
+            fsync(fd);
+            close(fd);
+        }
+        if (std::rename(tmpPath.c_str(), path.c_str()) != 0) {
+            std::remove(tmpPath.c_str());
+            return false;
+        }
+        return true;
     }
 }
 

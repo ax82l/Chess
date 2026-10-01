@@ -23,6 +23,7 @@
 #include "ui_prompts.hpp"
 #include "settings_overlay.hpp"
 #include "engine_slots.hpp"
+#include "game_actions.hpp"
 #include <sstream>
 #include <iomanip>
 
@@ -67,7 +68,6 @@ void analysisForward(AppContext& ctx) {
     rebuildAnalysisAfterStep(ctx);
 }
 
-namespace {
 void analysisPlayMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves) {
     std::string san = moveToSAN(ctx.analysisBoard, move, legalMoves);
     Color mover = ctx.analysisBoard.sideToMove();
@@ -75,8 +75,8 @@ void analysisPlayMove(AppContext& ctx, const Move& move, const std::vector<Move>
     ctx.analysisBoard.makeMove(move, undo);
     ctx.analysisHistory.push_back(HistoryEntry{move, san, mover, undo, ClockSnapshot{}});
     ctx.analysisRedo.clear();
+    ctx.selectedSquare.reset();
     rebuildAnalysisAfterStep(ctx);
-}
 }
 
 void loadIntoAnalysis(AppContext& ctx, CommandRouter& router, bool isFen) {
@@ -166,11 +166,11 @@ void handleAnalysisKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
     Square from = *ctx.selectedSquare;
     if (ctx.cursorSquare == from) { ctx.selectedSquare.reset(); return; }
 
+    if (openPromotionPickerIfNeeded(ctx, from, ctx.cursorSquare, legalMoves, true)) return;
+
     const Move* chosen = nullptr;
     for (const Move& m : legalMoves) {
-        if (m.from == from && m.to == ctx.cursorSquare) {
-            if (!chosen || m.promotion == PieceType::QUEEN) chosen = &m;
-        }
+        if (m.from == from && m.to == ctx.cursorSquare) { chosen = &m; break; }
     }
     if (chosen) {
         analysisPlayMove(ctx, *chosen, legalMoves);
@@ -186,6 +186,7 @@ CommandOutcome runAnalysisEval(AppContext& ctx) {
     if (ctx.analysisEngineId.empty()) {
         return {false, "Choose an analysis engine first (Analysis menu -> Choose engine)."};
     }
+    cancelPendingSearch(ctx, "");
     if (!ctx.analysisEngineSession || !ctx.analysisEngineSession->alive()) {
         std::string error;
         auto engine = connectEngineById(ctx.engineManager, ctx.analysisEngineId, error);
@@ -193,16 +194,35 @@ CommandOutcome runAnalysisEval(AppContext& ctx) {
         ctx.analysisEngineSession = std::move(engine);
     }
 
+    UciEngine& engine = *ctx.analysisEngineSession;
+    if (engine.isSearching()) engine.abandonSearch();
+
     EngineGameSettings settings = loadSlotSettings(EngineSlot::Analysis);
-    ctx.analysisEngineSession->setPosition(ctx.analysisBoard.toFEN());
+    std::string fen = ctx.analysisBoard.toFEN();
+    engine.setPosition(fen);
     SearchLimits limits;
     limits.depth = settings.depth;
     limits.movetimeMs = settings.thinkTimeMs;
-    EngineResult result = ctx.analysisEngineSession->search(limits);
+    if (limits.depth <= 0 && limits.nodes <= 0 && limits.movetimeMs <= 0) limits.movetimeMs = 5000;
+    engine.startSearch(limits);
+    if (!engine.isSearching()) {
+        if (!engine.alive()) ctx.analysisEngineSession.reset();
+        return {false, "The engine couldn't start evaluating."};
+    }
 
-    if (!ctx.analysisEngineSession->alive()) {
+    armPendingSearch(ctx, PendingSearchKind::Eval, PendingEngineRole::Analysis, engine, fen, limits);
+    return {true, "Evaluating... press Esc to cancel."};
+}
+
+void finishAnalysisEval(AppContext& ctx, const std::string& fen, UciEngine& engine, const EngineResult& result, bool alive) {
+    if (!alive) {
         ctx.analysisEngineSession.reset();
-        return {false, "Engine disconnected during evaluation."};
+        ctx.statusMessage = "Engine disconnected during evaluation.";
+        return;
+    }
+    if (ctx.analysisBoard.toFEN() != fen) {
+        ctx.statusMessage = "The position changed - evaluation discarded.";
+        return;
     }
 
     bool blackToMove = (ctx.analysisBoard.sideToMove() == Color::BLACK);
@@ -218,7 +238,7 @@ CommandOutcome runAnalysisEval(AppContext& ctx) {
     }
 
     std::vector<std::string> lines;
-    lines.push_back(ctx.analysisEngineSession->name());
+    lines.push_back(engine.name());
     lines.push_back("Depth: " + std::to_string(result.depthReached));
     lines.push_back(evalText.str());
 
@@ -236,7 +256,7 @@ CommandOutcome runAnalysisEval(AppContext& ctx) {
 
     ctx.analysisInfoLines = lines;
     ctx.analysisEvalCache[ctx.analysisHistory.size()] = lines;
-    return {true, evalText.str()};
+    ctx.statusMessage = evalText.str();
 }
 
 }

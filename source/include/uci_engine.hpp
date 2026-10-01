@@ -68,6 +68,9 @@ public:
     std::string name() const override;
     void setOption(const std::string& optName, const std::string& value) override;
     void setPosition(const std::string& fen) override;
+    void setPositionWithMoves(const std::string& startFen, const std::vector<std::string>& uciMoves);
+    void markNewGame() { newGamePending_ = true; }
+    bool syncReady(int timeoutMs = 3000);
 
     EngineResult search(const SearchLimits& limits) override;
 
@@ -83,6 +86,8 @@ public:
     bool alive();
 
     void stopSearch();
+    void abandonSearch();
+    uint64_t searchSerial() const { return searchSerial_; }
     const std::vector<std::pair<std::string, std::string>>& infoFields() const { return infoFields_; }
 
     bool hasSearched() const { return searchStarted_; }
@@ -94,7 +99,11 @@ private:
     ChildProcess proc_;
     EngineSessionStatus status_ = EngineSessionStatus::NotStarted;
     std::string lastError_;
-    std::string positionFen_;
+    std::string positionCommand_;
+    bool needsSync_ = false;
+    bool newGamePending_ = true;
+    int staleBestmoves_ = 0;
+    uint64_t searchSerial_ = 0;
     EngineLiveInfo liveInfo_;
     std::vector<std::pair<std::string, std::string>> infoFields_;
     bool infoStale_ = false;

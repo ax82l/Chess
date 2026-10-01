@@ -5,10 +5,22 @@ project(chess_tui CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+option(CHESS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(CHESS_BUILD_TESTS "Build the test suite" ON)
+
 find_package(Threads REQUIRED)
 
-add_executable(chess_tui
-    src/main.cpp
+set(CHESS_WARNING_FLAGS -Wall -Wextra)
+set(CHESS_SANITIZE_FLAGS "")
+if(CHESS_SANITIZE)
+    set(CHESS_SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g -O1)
+endif()
+
+add_library(chess_core STATIC
     src/board.cpp
     src/notation.cpp
     src/terminal_ui.cpp
@@ -34,6 +46,30 @@ add_executable(chess_tui
     src/device_info.cpp
     src/time_control.cpp
 )
+target_include_directories(chess_core PUBLIC include)
+target_link_libraries(chess_core PUBLIC Threads::Threads)
+target_compile_options(chess_core PUBLIC ${CHESS_WARNING_FLAGS} ${CHESS_SANITIZE_FLAGS})
+target_link_options(chess_core PUBLIC ${CHESS_SANITIZE_FLAGS})
 
-target_include_directories(chess_tui PRIVATE include)
-target_link_libraries(chess_tui PRIVATE Threads::Threads)
+add_executable(chess_tui src/main.cpp)
+target_link_libraries(chess_tui PRIVATE chess_core)
+
+if(CHESS_BUILD_TESTS)
+    enable_testing()
+
+    file(COPY tests/fake_engine.sh
+         DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/tests
+         FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+    foreach(test_name test_board test_clock test_engine test_game)
+        add_executable(${test_name} tests/${test_name}.cpp)
+        target_include_directories(${test_name} PRIVATE tests)
+        target_link_libraries(${test_name} PRIVATE chess_core)
+        add_test(NAME ${test_name} COMMAND ${test_name})
+        set_tests_properties(${test_name} PROPERTIES TIMEOUT 180)
+    endforeach()
+
+    foreach(test_name test_engine test_game)
+        target_compile_definitions(${test_name} PRIVATE FAKE_ENGINE_PATH="${CMAKE_CURRENT_BINARY_DIR}/tests/fake_engine.sh")
+    endforeach()
+endif()

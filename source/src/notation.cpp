@@ -23,7 +23,7 @@
 
 namespace chess {
 
-std::string moveToSAN(const Board& board, const Move& move, const std::vector<Move>& legalMoves) {
+std::string moveToSAN(const Board&, const Move& move, const std::vector<Move>& legalMoves) {
     if (move.isCastleKingside) return "O-O";
     if (move.isCastleQueenside) return "O-O-O";
 

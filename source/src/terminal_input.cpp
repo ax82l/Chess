@@ -25,8 +25,32 @@
 #include <poll.h>
 #include <cctype>
 #include <iostream>
+#include <csignal>
 
 namespace chess::input {
+
+namespace {
+    termios g_savedTermios;
+    volatile sig_atomic_t g_termiosSaved = 0;
+
+    void restoreTerminalAndDie(int sig) {
+        if (g_termiosSaved) tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_savedTermios);
+        static const char leave[] = "\033[?25h\033[?1049l";
+        ssize_t ignored = write(STDOUT_FILENO, leave, sizeof(leave) - 1);
+        (void)ignored;
+        raise(sig);
+    }
+}
+
+void installTerminalRestoreHandlers() {
+    struct sigaction action {};
+    action.sa_handler = restoreTerminalAndDie;
+    sigemptyset(&action.sa_mask);
+    action.sa_flags = SA_RESETHAND | SA_NODEFER;
+    for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) {
+        sigaction(sig, &action, nullptr);
+    }
+}
 
 bool stdinIsTty() {
     return isatty(STDIN_FILENO) != 0;
@@ -43,6 +67,8 @@ RawModeGuard::RawModeGuard() {
         return;
     }
     savedTermios_ = orig;
+    g_savedTermios = *orig;
+    g_termiosSaved = 1;
 
     termios raw = *orig;
 
@@ -57,6 +83,7 @@ RawModeGuard::RawModeGuard() {
 }
 
 RawModeGuard::~RawModeGuard() {
+    g_termiosSaved = 0;
     if (applied_ && savedTermios_) {
         tcsetattr(STDIN_FILENO, TCSAFLUSH, static_cast<termios*>(savedTermios_));
     }

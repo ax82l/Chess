@@ -25,6 +25,9 @@ namespace chess {
 
 void resetRepetitionHistory(AppContext& ctx);
 
+void refreshGameResult(AppContext& ctx);
+void abandonEngineSearches(AppContext& ctx);
+
 void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves);
 void undoLastMove(AppContext& ctx);
 void redoLastMove(AppContext& ctx);
@@ -34,6 +37,13 @@ std::string boardLockReason(const AppContext& ctx);
 void updateClock(AppContext& ctx);
 
 void pumpEngineTurn(AppContext& ctx);
+
+void applyEnginePosition(const AppContext& ctx, UciEngine& engine);
+
+void armPendingSearch(AppContext& ctx, PendingSearchKind kind, PendingEngineRole role, UciEngine& engine,
+                      const std::string& fen, const SearchLimits& limits);
+void pumpPendingSearch(AppContext& ctx);
+void cancelPendingSearch(AppContext& ctx, const std::string& message);
 
 void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode);
 

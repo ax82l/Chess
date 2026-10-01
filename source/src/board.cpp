@@ -21,6 +21,7 @@
 #include <sstream>
 #include <cctype>
 #include <algorithm>
+#include <cstdlib>
 
 namespace chess {
 
@@ -32,23 +33,50 @@ void Board::setStartPosition() {
     loadFEN("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1");
 }
 
-bool Board::loadFEN(const std::string& fen) {
+void Board::clear() {
+    squares_.fill(Piece{});
+    sideToMove_ = Color::WHITE;
+    castleWK_ = castleWQ_ = castleBK_ = castleBQ_ = false;
+    enPassantSquare_ = NO_SQUARE;
+    halfmoveClock_ = 0;
+    fullmoveNumber_ = 1;
+    touch();
+}
+
+bool Board::parseFEN(const std::string& fen, std::string& error) {
     squares_.fill(Piece{});
     std::istringstream ss(fen);
     std::string boardPart, sideStr, castleStr, epStr;
     int halfmove = 0, fullmove = 1;
 
-    if (!(ss >> boardPart >> sideStr >> castleStr >> epStr)) return false;
+    if (!(ss >> boardPart >> sideStr >> castleStr >> epStr)) {
+        error = "A FEN needs at least 4 space-separated fields.";
+        return false;
+    }
     ss >> halfmove >> fullmove;
 
     int file = 0, rank = 7;
     for (char c : boardPart) {
         if (c == '/') { file = 0; rank--; continue; }
-        if (isdigit(static_cast<unsigned char>(c))) { file += c - '0'; continue; }
+        if (isdigit(static_cast<unsigned char>(c))) {
+            if (c < '1' || c > '8') {
+                error = std::string("Invalid digit '") + c + "' in the piece placement.";
+                return false;
+            }
+            file += c - '0';
+            continue;
+        }
         Color color = isupper(static_cast<unsigned char>(c)) ? Color::WHITE : Color::BLACK;
         PieceType type = charToPieceType(c);
         if (type == PieceType::NONE && tolower(c) == 'p') type = PieceType::PAWN;
-        if (!onBoard(file, rank)) return false;
+        if (type == PieceType::NONE) {
+            error = std::string("Unknown piece '") + c + "' in the piece placement.";
+            return false;
+        }
+        if (!onBoard(file, rank)) {
+            error = "The piece placement doesn't fit on the board.";
+            return false;
+        }
         squares_[makeSquare(file, rank)] = Piece{type, color};
         file++;
     }
@@ -65,6 +93,54 @@ bool Board::loadFEN(const std::string& fen) {
     halfmoveClock_ = halfmove;
     fullmoveNumber_ = fullmove;
     return true;
+}
+
+bool Board::loadFEN(const std::string& fen, std::string* error) {
+    Board candidate{EmptyTag{}};
+    std::string reason;
+    if (!candidate.parseFEN(fen, reason)) {
+        if (error) *error = reason;
+        return false;
+    }
+    candidate.touch();
+    *this = candidate;
+    return true;
+}
+
+bool Board::operator==(const Board& other) const {
+    for (Square sq = 0; sq < 64; sq++) {
+        if (squares_[sq].type != other.squares_[sq].type || squares_[sq].color != other.squares_[sq].color) return false;
+    }
+    return sideToMove_ == other.sideToMove_
+        && castleWK_ == other.castleWK_ && castleWQ_ == other.castleWQ_
+        && castleBK_ == other.castleBK_ && castleBQ_ == other.castleBQ_
+        && enPassantSquare_ == other.enPassantSquare_
+        && halfmoveClock_ == other.halfmoveClock_
+        && fullmoveNumber_ == other.fullmoveNumber_;
+}
+
+bool Board::hasLegalEnPassant() const {
+    if (enPassantSquare_ == NO_SQUARE) return false;
+    int f = fileOf(enPassantSquare_);
+    int r = rankOf(enPassantSquare_);
+    int pawnRank = (sideToMove_ == Color::WHITE) ? r - 1 : r + 1;
+    for (int df : {-1, 1}) {
+        int nf = f + df;
+        if (!onBoard(nf, pawnRank)) continue;
+        Piece p = squares_[makeSquare(nf, pawnRank)];
+        if (p.type != PieceType::PAWN || p.color != sideToMove_) continue;
+        Move m;
+        m.from = makeSquare(nf, pawnRank);
+        m.to = enPassantSquare_;
+        m.movedPiece = PieceType::PAWN;
+        m.capturedPiece = PieceType::PAWN;
+        m.isEnPassant = true;
+        Board scratch = *this;
+        UndoInfo undo;
+        scratch.makeMove(m, undo);
+        if (!scratch.isInCheck(sideToMove_)) return true;
+    }
+    return false;
 }
 
 std::string Board::toFEN() const {
@@ -91,7 +167,7 @@ std::string Board::toFEN() const {
     if (castleBQ_) castle += 'q';
     out << (castle.empty() ? "-" : castle) << ' ';
 
-    out << (enPassantSquare_ == NO_SQUARE ? "-" : squareToString(enPassantSquare_)) << ' ';
+    out << (hasLegalEnPassant() ? squareToString(enPassantSquare_) : std::string("-")) << ' ';
     out << halfmoveClock_ << ' ' << fullmoveNumber_;
     return out.str();
 }
@@ -110,7 +186,7 @@ std::string Board::positionKey() const {
     key += castleWQ_ ? 'Q' : '-';
     key += castleBK_ ? 'k' : '-';
     key += castleBQ_ ? 'q' : '-';
-    key += (enPassantSquare_ == NO_SQUARE) ? "--" : squareToString(enPassantSquare_);
+    key += hasLegalEnPassant() ? squareToString(enPassantSquare_) : std::string("--");
     return key;
 }
 
@@ -388,16 +464,31 @@ std::vector<Move> Board::generateLegalMoves() const {
     std::vector<Move> legalMoves;
     legalMoves.reserve(pseudoMoves.size());
 
+    Board scratch = *this;
+    Color us = sideToMove_;
     for (const Move& m : pseudoMoves) {
-
-        Board scratch = *this;
         UndoInfo undo;
         scratch.makeMove(m, undo);
-        if (!scratch.isInCheck(sideToMove_)) {
-            legalMoves.push_back(m);
-        }
+        if (!scratch.isInCheck(us)) legalMoves.push_back(m);
+        scratch.unmakeMove(undo);
     }
     return legalMoves;
+}
+
+bool Board::hasLegalMoves() const {
+    std::vector<Move> pseudoMoves;
+    generatePseudoLegalMoves(pseudoMoves);
+
+    Board scratch = *this;
+    Color us = sideToMove_;
+    for (const Move& m : pseudoMoves) {
+        UndoInfo undo;
+        scratch.makeMove(m, undo);
+        bool legal = !scratch.isInCheck(us);
+        scratch.unmakeMove(undo);
+        if (legal) return true;
+    }
+    return false;
 }
 
 void Board::makeMove(const Move& move, UndoInfo& undo) {
@@ -470,6 +561,7 @@ void Board::makeMove(const Move& move, UndoInfo& undo) {
 
     if (us == Color::BLACK) fullmoveNumber_++;
     sideToMove_ = opposite(sideToMove_);
+    touch();
 }
 
 void Board::unmakeMove(const UndoInfo& undo) {
@@ -513,6 +605,7 @@ void Board::unmakeMove(const UndoInfo& undo) {
     halfmoveClock_ = undo.prevHalfmoveClock;
 
     if (us == Color::BLACK) fullmoveNumber_--;
+    touch();
 }
 
 }

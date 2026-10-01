@@ -476,6 +476,27 @@ namespace {
         out << (ctx.confirm.index == 1 ? styleSelected("[No]") : styleDim(" No ")) << "\n";
     }
 
+    std::string promotionName(PieceType t) {
+        switch (t) {
+            case PieceType::QUEEN:  return "Queen";
+            case PieceType::ROOK:   return "Rook";
+            case PieceType::BISHOP: return "Bishop";
+            case PieceType::KNIGHT: return "Knight";
+            default: return "?";
+        }
+    }
+
+    void renderPromotionPicker(const AppContext& ctx, std::ostringstream& out) {
+        out << "\n Promote to:  ";
+        for (size_t i = 0; i < ctx.promotion.options.size(); i++) {
+            std::string label = promotionName(ctx.promotion.options[i]);
+            if (static_cast<int>(i) == ctx.promotion.index) out << styleSelected("[" + label + "]");
+            else out << styleDim(" " + label + " ");
+            out << " ";
+        }
+        out << "\n Left/Right + Enter, or press Q R B N.\n";
+    }
+
     void renderChatPromptSuffix(const AppContext& ctx, std::ostringstream& out) {
         if (ctx.chatOpen) out << "\n> " << ctx.chatBuffer << "_";
     }
@@ -514,6 +535,7 @@ namespace {
         if (key == "tbhits") return "TB hits";
         if (key == "cpuload") return "CPU load";
         if (key == "currmove") return "Move";
+        if (key == "wdl") return "WDL";
         std::string label = key;
         if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
         return label;
@@ -812,6 +834,7 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
         renderAnalysisScreen(ctx, board, hl, out);
     }
 
+    if (ctx.promotion.active && !ctx.confirm.active()) renderPromotionPicker(ctx, out);
     if (!ctx.confirm.active()) renderChatPromptSuffix(ctx, out);
     std::string frame = out.str();
     if (frameValid_ && frame == lastFrame_) return;
