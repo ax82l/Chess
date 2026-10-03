@@ -24,6 +24,7 @@
 #include "color_theme.hpp"
 #include "content_text.hpp"
 #include "game_actions.hpp"
+#include "puzzle_ui.hpp"
 #include <algorithm>
 
 namespace chess {
@@ -33,10 +34,10 @@ using input::KeyPress;
 
 void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp) {
     static constexpr MainMenuItem kItems[] = {
-        MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Theme,
+        MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Puzzles, MainMenuItem::Theme,
         MainMenuItem::Settings, MainMenuItem::Help, MainMenuItem::About, MainMenuItem::Exit
     };
-    constexpr int n = 7;
+    constexpr int n = 8;
     int idx = 0;
     for (int i = 0; i < n; i++) if (kItems[i] == ctx.menu.rootSelection) idx = i;
 
@@ -54,6 +55,9 @@ void handleMenuRootKey(AppContext& ctx, CommandRouter& router, const KeyPress& k
         case MainMenuItem::Analysis:
             ctx.menu.subScreen = MenuSubScreen::AnalysisSetup;
             ctx.menu.analysisSetupList.index = 0;
+            break;
+        case MainMenuItem::Puzzles:
+            openPuzzles(ctx);
             break;
         case MainMenuItem::Theme:
             ctx.menu.subScreen = MenuSubScreen::Theme;
@@ -412,6 +416,11 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
         else ctx.statusMessage = "Draw declined.";
     } else if (purpose == ConfirmPurpose::ClearBoard) {
         if (yes) ctx.editorBoard.clear();
+    } else if (purpose == ConfirmPurpose::ResetPuzzles) {
+        if (yes) {
+            puzzle::resetPuzzleProgress(ctx.puzzle);
+            ctx.statusMessage = "Puzzle rating and statistics reset.";
+        }
     } else if (purpose == ConfirmPurpose::ResetBoard) {
         if (yes) {
             ctx.editorBoard.setStartPosition();

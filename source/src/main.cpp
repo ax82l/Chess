@@ -36,6 +36,7 @@
 #include "game_screen.hpp"
 #include "analysis.hpp"
 #include "theme_preview.hpp"
+#include "puzzle_ui.hpp"
 
 using namespace chess;
 using chess::input::Key;
@@ -86,6 +87,7 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
                               const std::string& typed) {
     CommandOutcome outcome;
     if (router.tryHandle(typed, ctx, outcome)) return outcome.message;
+    if (ctx.state == AppState::InPuzzle && !typed.empty()) return submitPuzzleTyped(ctx, typed);
     if (ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING && !typed.empty()) {
         std::string lockReason = boardLockReason(ctx);
         if (!lockReason.empty()) return lockReason;
@@ -122,8 +124,9 @@ int main(int argc, char** argv) {
     while (!ctx.quitRequested) {
         std::vector<Move> legalMoves;
         std::vector<Move> analysisLegalMoves;
-        Board& activeBoard = (ctx.state == AppState::InEditor) ? ctx.editorBoard
+        const Board& activeBoard = (ctx.state == AppState::InEditor) ? ctx.editorBoard
                             : (ctx.state == AppState::InAnalysis) ? ctx.analysisBoard
+                            : (ctx.state == AppState::InPuzzle) ? ctx.puzzle.session.board()
                             : ctx.board;
         ui::BoardHighlights highlights;
         bool inCheck = false;
@@ -138,6 +141,7 @@ int main(int argc, char** argv) {
         pumpEngineTurn(ctx);
         pumpPendingSearch(ctx);
         if (ctx.state == AppState::InGame) refreshGameResult(ctx);
+        updatePuzzles(ctx);
 
         if (ctx.hintFrom.has_value() && std::chrono::steady_clock::now() >= ctx.hintExpiresAt) {
             ctx.hintFrom.reset();
@@ -191,6 +195,28 @@ int main(int argc, char** argv) {
             highlights.selectedSquare = ctx.selectedSquare;
         }
 
+        if (ctx.state == AppState::InPuzzle && ctx.puzzle.session.active()) {
+            puzzle::PuzzleSession& ps = ctx.puzzle.session;
+            if (ps.lastFrom() != NO_SQUARE) {
+                highlights.lastMoveFrom = ps.lastFrom();
+                highlights.lastMoveTo = ps.lastTo();
+            }
+            const Board& pb = ps.board();
+            if (pb.isInCheck(pb.sideToMove())) highlights.checkSquare = pb.kingSquare(pb.sideToMove());
+            highlights.hintFrom = ps.hintFrom();
+            highlights.hintTo = ps.hintTo();
+            if (ps.solverToMove()) {
+                const std::vector<Move>& pl = ps.legalMoves();
+                if (ctx.selectedSquare.has_value()) {
+                    if (ctx.rules.showLegalMoves) {
+                        for (const Move& m : pl) if (m.from == *ctx.selectedSquare) highlights.legalDestinations.push_back(m.to);
+                    }
+                }
+            }
+            if (!ctx.puzzle.actionFocused) highlights.cursorSquare = ctx.cursorSquare;
+            highlights.selectedSquare = ctx.selectedSquare;
+        }
+
         bool inThemeScreen = (ctx.state == AppState::MainMenu && ctx.menu.subScreen == MenuSubScreen::Theme
                               && !ctx.menu.themeEditingField);
         if (inThemeScreen) tickThemePreview(ctx.menu.themePreview);
@@ -226,7 +252,11 @@ int main(int argc, char** argv) {
         bool hintActive = ctx.hintFrom.has_value() || ctx.pending.active();
         bool clockActive = ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING
                            && ctx.clock.enabled() && ctx.clock.running();
-        int pollMs = (inThemeScreen || engineTurnActive || hintActive) ? 30 : (clockActive ? 50 : -1);
+        bool puzzleBusy = ctx.state == AppState::InPuzzle && ctx.puzzle.session.active()
+                          && (ctx.puzzle.session.waiting() || ctx.puzzle.session.phase() == puzzle::PuzzlePhase::Solving);
+        bool puzzleBackground = puzzleContextActive(ctx) && (ctx.puzzle.worker.running() || ctx.puzzle.awaitingPuzzle);
+        int pollMs = (inThemeScreen || engineTurnActive || hintActive || (puzzleBusy && ctx.puzzle.session.waiting())) ? 30
+                   : (clockActive ? 50 : (puzzleBusy ? 500 : (puzzleBackground ? 700 : -1)));
         KeyPress kp = input::readKey(pollMs, ctx.chatOpen);
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
@@ -251,9 +281,11 @@ int main(int argc, char** argv) {
         }
 
         if (ctx.promotion.active) {
-            bool stale = (ctx.promotion.inAnalysis ? ctx.state != AppState::InAnalysis
-                                                   : (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING));
+            bool stale = ctx.promotion.inPuzzle ? (ctx.state != AppState::InPuzzle || !ctx.puzzle.session.solverToMove())
+                       : ctx.promotion.inAnalysis ? ctx.state != AppState::InAnalysis
+                                                   : (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING);
             if (stale) { ctx.promotion = PromotionPicker{}; ctx.selectedSquare.reset(); }
+            else if (ctx.promotion.inPuzzle) { handlePuzzlePromotionKey(ctx, kp); continue; }
             else { handlePromotionKey(ctx, kp, legalMoves, analysisLegalMoves); continue; }
         }
         if (ctx.pending.active() && (kp.key == Key::Escape || kp.key == Key::CtrlC)) {
@@ -266,7 +298,9 @@ int main(int argc, char** argv) {
             if (ctx.selectedSquare.has_value()) ctx.selectedSquare.reset();
             else if (ctx.settingsOpen) ctx.settingsOpen = false;
             else if (ctx.gameMenu.focused) ctx.gameMenu.focused = false;
+            else if (ctx.state == AppState::InPuzzle && ctx.puzzle.actionFocused && !ctx.puzzle.session.finished()) ctx.puzzle.actionFocused = false;
             else if (ctx.editorPalette.focused) ctx.editorPalette.focused = false;
+            else if (ctx.menu.subScreen == MenuSubScreen::PuzzleStats) ctx.menu.subScreen = MenuSubScreen::PuzzleSetup;
             else if (ctx.menu.subScreen != MenuSubScreen::None) ctx.menu.subScreen = MenuSubScreen::None;
             continue;
         }
@@ -288,6 +322,8 @@ int main(int argc, char** argv) {
                 case MenuSubScreen::Help:       handleTextPageKey(ctx, kp, content::helpLines().size()); break;
                 case MenuSubScreen::About:      handleAboutKey(ctx, kp); break;
                 case MenuSubScreen::AnalysisSetup: handleAnalysisSetupKey(ctx, router, kp); break;
+                case MenuSubScreen::PuzzleSetup: handlePuzzleSetupKey(ctx, kp); break;
+                case MenuSubScreen::PuzzleStats: handlePuzzleStatsKey(ctx, kp); break;
                 case MenuSubScreen::License:    handleLicenseKey(ctx, kp, content::loadLicenseLines(ctx.engineManager.exeDirectory()).size()); break;
             }
             continue;
@@ -309,9 +345,15 @@ int main(int argc, char** argv) {
             handleAnalysisKey(ctx, router, kp, analysisLegalMoves);
             continue;
         }
+        if (ctx.state == AppState::InPuzzle) {
+            handlePuzzleKey(ctx, kp);
+            continue;
+        }
     }
     }
 
+    ctx.puzzle.worker.stop();
+    if (ctx.puzzle.loaded) puzzle::savePuzzleData(ctx.puzzle);
     if (ctx.quitRequested) std::cout << "\nGoodbye!\n";
     return 0;
 }

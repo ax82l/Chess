@@ -27,10 +27,10 @@
 #include "board.hpp"
 #include "move.hpp"
 #include "app_state.hpp"
-#include "mate_finder.hpp"
 #include "engine_manager.hpp"
 #include "uci_engine.hpp"
 #include "time_control.hpp"
+#include "puzzle_app.hpp"
 #include <memory>
 
 namespace chess {
@@ -62,9 +62,9 @@ struct PendingSearch {
 
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
 enum class GameMode { PvP, PvE, EvE };
-enum class MainMenuItem { NewGame, Analysis, Theme, Settings, Help, About, Exit };
+enum class MainMenuItem { NewGame, Analysis, Puzzles, Theme, Settings, Help, About, Exit };
 
-enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License, AnalysisSetup, TimeControl };
+enum class MenuSubScreen { None, ModeSelect, Theme, GameRules, Help, About, License, AnalysisSetup, TimeControl, PuzzleSetup, PuzzleStats };
 
 struct CursorList {
     int index = 0;
@@ -123,7 +123,7 @@ struct EngineSettingsOverlay {
     PickTarget pickTarget = PickTarget::None;
 };
 
-enum class ConfirmPurpose { None, DrawOffer, ClearBoard, ResetBoard };
+enum class ConfirmPurpose { None, DrawOffer, ClearBoard, ResetBoard, ResetPuzzles };
 struct ConfirmDialog {
     ConfirmPurpose purpose = ConfirmPurpose::None;
     std::string prompt;
@@ -136,6 +136,7 @@ struct ConfirmDialog {
 struct PromotionPicker {
     bool active = false;
     bool inAnalysis = false;
+    bool inPuzzle = false;
     Square from = NO_SQUARE;
     Square to = NO_SQUARE;
     std::vector<PieceType> options;
@@ -233,6 +234,8 @@ struct AppContext {
     std::vector<HistoryEntry> analysisRedo;
     std::vector<std::string> analysisInfoLines;
     std::map<size_t, std::vector<std::string>> analysisEvalCache;
+
+    puzzle::PuzzleApp puzzle;
 
     std::string statusMessage;
 

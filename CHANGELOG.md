@@ -1,6 +1,38 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p9] 2026-10-01
+
+### Added:
+- **Puzzles** (main menu -> Puzzles). Rated tactics puzzles with adaptive difficulty. The opponent plays the move that created the position, then you must find the best move and every follow-up; the opponent's replies are played automatically. A wrong move fails the puzzle (you may keep trying), any move that gives checkmate is accepted, Hint (piece, then move), Solution and Skip count as a failure. After a puzzle: your rating change, the puzzle's rating change, its id and its themes. Typed moves (T) work too. Setup screen: Start, Difficulty (Easiest -400 / Easier -200 / Normal / Harder +200 / Hardest +400 relative to your rating), Theme filter, background generation on/off, Statistics, Reset rating.
+- **Glicko-2 ratings** (`glicko2.hpp/cpp`, verified against the worked example in Glickman's paper). You and every puzzle have a rating, deviation and volatility; each attempt is one rating period, the player is shown as `rating +- deviation` and flagged provisional while the deviation is above 110. Puzzle ratings start from an estimate (`puzzle_difficulty`: solution depth, length, branching, quiet first move, sacrifices, themes...) and are corrected by real results.
+- **Statistics screen**: rating, peak, solved/attempted, streak, average time, a sparkline of the last 60 ratings, per-theme results and the bank size per 100-point rating bucket.
+- **Bitboard core** (`bb_types`, `bb_attacks`, `bb_position`, `bb_eval`, `bb_search`), separate from `Board`: magic bitboards, legal move generation with pin/check masks, zobrist keys, make/unmake, repetition and insufficient material. Verified by perft on six standard positions (about 190M nodes/s), against `Board` move for move on thousands of random-game positions, and by sliding-attack comparison against a slow reference. The search is a PVS negamax with transposition table, quiescence, null move, LMR, killers and history, node limits, an external stop callback and per-depth best-move records; plus an exact forced-mate solver.
+- **Puzzle generator** (`puzzle_generator`): plays randomized low-depth self-play games from a small opening book, scans every position, keeps positions where the previous move was a real blunder (or an equal position with a forcing move), then verifies with a deep reliable search (no pruning heuristics) that the solver's move is the only one within a margin at every step of the line, extends the line while it stays unique, and rejects trivial or ambiguous lines. Mate puzzles allow at most a few alternative mates.
+- **Theme detection** (`puzzle_themes`): mate in 1-5, back rank mate, smothered mate, fork, pin, skewer, discovered attack, double check, hanging piece, trapped piece, sacrifice, deflection, intermezzo, capturing the defender, quiet move, promotion, underpromotion, advanced pawn, en passant, castling, attacking f2/f7, kingside/queenside attack, equality/advantage/crushing, opening/middlegame/endgame (+ pawn/rook/bishop/knight/queen endgames) and length (one move / short / long / very long).
+- **Puzzle bank** (`puzzle_bank`): text file per puzzle (id, FEN before the opponent's move, UCI line, themes, rating, deviation, volatility, plays), selection around your target rating with a window that widens until something matches, recently played puzzles are avoided, less-played puzzles are preferred, per-bucket cap (60 per 100 rating points) keeps the pool balanced.
+- **Background generator** (`puzzle_worker`): one low-priority thread that only runs while you are in the Puzzles screens and only when the bank is thin around your target rating (or you picked a theme the bank lacks); it stops by itself when enough puzzles exist and when you leave the screens, and quitting never waits for it.
+- **Starter set** in `puzzles/seed_puzzles.txt`, generated with the same code by the new `puzzle_seed` tool (`puzzle_seed <file> <count> [seed] [minutes]`, appends and keeps the buckets balanced).
+- Tests: `test_bitboard` (perft, magics, make/unmake + keys, agreement with `Board`, FEN validation, mates, search, stop callback) and `test_puzzle` (Glicko-2, themes, difficulty, serialization, bank, persistence, profile convergence to a hidden skill, session state machine, generator, worker lifecycle, app flow, stats). Both also pass under ASan + UBSan.
+- Files: `~/.chess_by_ax82l_puzzle_profile.txt` (rating, statistics, options) and `~/.chess_by_ax82l_puzzle_bank.txt` (puzzles you have generated or rated), both written atomically.
+
+### Fixed :
+- **Rating farming.** Replaying the same puzzle used to raise your rating and lower the puzzle's every time (reproduced with an auto-clicker on a theme with one puzzle). Now each puzzle counts once per profile: the result (solved/failed) is stored in the profile (`done=` in the profile file). Meeting it again shows **Solved** in green or **Failed** in red and changes nothing; a solved puzzle can still be replayed for practice, a failed one is locked (position and Solution only) until Reset rating clears the record. `applyAttempt` itself refuses a second count, so no screen can bypass it.
+- The picker now prefers puzzles you have not played; already-played ones are shown only when nothing else matches. The "enough puzzles near you" check that decides whether the generator runs counts unplayed puzzles only, so a farmed theme makes the generator produce new ones.
+- Using Hint now counts as a failure immediately (it used to count only when you finished the puzzle), so hint-then-exit no longer leaves a free peek.
+- Linking on Termux: removed `unordered_map`/`unordered_set` on strings (they needed a libc++ symbol missing from Termux's runtime).
+
+### Added :
+- Selecting "Generate in background" shows a live panel: state (running / idle / off / waiting), running time, games, positions scanned, candidates, new puzzles found with rate per minute, time since the last find, the rating ranges it is looking for, how many unplayed puzzles are near your target (it needs 40) and the bank size.
+- Tests: once-per-puzzle rating (50 replays change nothing), picker preference, locked sessions, hint accounting, a full replay/locking flow through the app layer with persistence, generator report, worker live stats (814 checks in `test_puzzle`).
+
+### Changed:
+- The Theme preview now builds its mate-in-1 positions with the bitboard core (`puzzle_showcase`).
+- Main menu has a Puzzles entry; `/exit` leaves a puzzle; the help and about texts describe puzzles.
+
+### Removed:
+- The old puzzle code: `mate_finder`, `mate_search` and `puzzle_gen` (headers and sources).
+
 ## [0.4.0.p8] 2026-10-01
 
 ### Added:

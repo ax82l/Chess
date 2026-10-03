@@ -26,6 +26,7 @@
 #include "engine_slots.hpp"
 #include "game_actions.hpp"
 #include "analysis.hpp"
+#include "puzzle_ui.hpp"
 #include "settings_overlay.hpp"
 #include <algorithm>
 #include <chrono>
@@ -450,6 +451,10 @@ CommandRouter::CommandRouter() {
             if (ctx.state == AppState::MainMenu) {
                 ctx.quitRequested = true;
                 return {true, "Goodbye."};
+            }
+            if (ctx.state == AppState::InPuzzle) {
+                leavePuzzleScreen(ctx);
+                return {true, "Left the puzzle."};
             }
             if (ctx.state == AppState::InAnalysis) {
                 ctx.analysisHintFrom.reset();

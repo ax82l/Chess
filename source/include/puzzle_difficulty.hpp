@@ -1,4 +1,4 @@
-// puzzle_gen.hpp
+// puzzle_difficulty.hpp
 /*
 
 * Chess — Terminal Chess Platform
@@ -18,29 +18,25 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #pragma once
-#include "board.hpp"
-#include "move.hpp"
-#include "mate_search.hpp"
-#include <optional>
-#include <chrono>
+#include <cstdint>
 
-namespace chess {
+namespace chess::puzzle {
 
-struct GeneratedPuzzle {
-    Board position;
-    std::vector<Move> line;
-    int mateInMoves = 0;
-    Color winner;
+struct DifficultyFeatures {
+    int solveDepth = 1;
+    int solverMoves = 1;
+    int legalMoves = 20;
+    int pieceCount = 24;
+    int gapCp = 300;
+    bool firstCapture = false;
+    bool firstCheck = false;
+    bool quiet = false;
+    bool mate = false;
+    bool equality = false;
+    int breadth = 1;
+    uint64_t themes = 0;
 };
 
-struct PuzzleGenParams {
-    int minPlies = 10, maxPlies = 50;
-    int minOurMoves = 1;
-    int maxOurMoves = 4;
-    std::chrono::milliseconds timePerAttempt{120};
-    int maxCandidatePositions = 40;
-};
-
-std::optional<GeneratedPuzzle> generatePuzzle(const PuzzleGenParams& params = {});
+int estimateRating(const DifficultyFeatures& f);
 
 }

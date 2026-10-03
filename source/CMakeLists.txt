@@ -28,9 +28,22 @@ add_library(chess_core STATIC
     src/command.cpp
     src/terminal_input.cpp
     src/settings_persistence.cpp
-    src/mate_finder.cpp
-    src/mate_search.cpp
-    src/puzzle_gen.cpp
+    src/bb_attacks.cpp
+    src/bb_position.cpp
+    src/bb_eval.cpp
+    src/bb_search.cpp
+    src/glicko2.cpp
+    src/puzzle_types.cpp
+    src/puzzle_themes.cpp
+    src/puzzle_difficulty.cpp
+    src/puzzle_generator.cpp
+    src/puzzle_showcase.cpp
+    src/puzzle_bank.cpp
+    src/puzzle_profile.cpp
+    src/puzzle_session.cpp
+    src/puzzle_worker.cpp
+    src/puzzle_app.cpp
+    src/puzzle_ui.cpp
     src/process_pipe.cpp
     src/uci_engine.cpp
     src/engine_manager.cpp
@@ -54,6 +67,9 @@ target_link_options(chess_core PUBLIC ${CHESS_SANITIZE_FLAGS})
 add_executable(chess_tui src/main.cpp)
 target_link_libraries(chess_tui PRIVATE chess_core)
 
+add_executable(puzzle_seed tools/puzzle_seed.cpp)
+target_link_libraries(puzzle_seed PRIVATE chess_core)
+
 if(CHESS_BUILD_TESTS)
     enable_testing()
 
@@ -61,7 +77,7 @@ if(CHESS_BUILD_TESTS)
          DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/tests
          FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
-    foreach(test_name test_board test_clock test_engine test_game)
+    foreach(test_name test_board test_clock test_engine test_game test_bitboard test_puzzle)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE tests)
         target_link_libraries(${test_name} PRIVATE chess_core)

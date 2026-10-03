@@ -1,4 +1,4 @@
-// mate_finder.hpp
+// puzzle_showcase.hpp
 /*
 
 * Chess — Terminal Chess Platform
@@ -18,19 +18,17 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #pragma once
-#include "board.hpp"
-#include "move.hpp"
 #include <optional>
+#include <random>
+#include <string>
 
-namespace chess {
+namespace chess::puzzle {
 
-struct MateIn1 {
-    Board before;
-    Board after;
-    Move mateMove;
-    Color winner;
+struct MateShowcase {
+    std::string fenBefore;
+    std::string mateMoveUci;
 };
 
-std::optional<MateIn1> generateRandomMateIn1(int maxAttempts = 300);
+std::optional<MateShowcase> makeMateShowcase(std::mt19937_64& rng);
 
 }

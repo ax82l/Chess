@@ -1,4 +1,4 @@
-// mate_search.hpp
+// puzzle_themes.hpp
 /*
 
 * Chess — Terminal Chess Platform
@@ -18,29 +18,18 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #pragma once
-#include "board.hpp"
-#include "move.hpp"
+#include <cstdint>
+#include <string>
 #include <vector>
-#include <optional>
-#include <chrono>
+#include "puzzle_types.hpp"
 
-namespace chess {
+namespace chess::puzzle {
 
-struct MateSearchLimits {
-
-    int maxOurMoves = 4;
-
-    std::chrono::milliseconds timeBudget{150};
-
-    long maxNodes = 20'000'000;
+struct ThemeContext {
+    int finalScoreCp = 0;
+    bool equalityKind = false;
 };
 
-struct MateSearchResult {
-
-    std::vector<Move> line;
-    int mateInMoves = 0;
-};
-
-std::optional<MateSearchResult> findForcedMate(Board board, const MateSearchLimits& limits = {});
+uint64_t detectThemes(const std::string& fen, const std::vector<std::string>& moves, const ThemeContext& ctx);
 
 }

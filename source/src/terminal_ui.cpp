@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "terminal_ui.hpp"
+#include "puzzle_ui.hpp"
 #include "content_text.hpp"
 #include "engine_slots.hpp"
 #include "settings_overlay.hpp"
@@ -38,6 +39,7 @@ namespace {
     constexpr const char* REVERSE = "\033[7m";
     constexpr const char* FG_DEFAULT = "\033[39m";
     constexpr const char* FG_RED = "\033[31m";
+    constexpr const char* FG_GREEN = "\033[32m";
     constexpr const char* HIDE_CURSOR = "\033[?25l";
     constexpr const char* SHOW_CURSOR = "\033[?25h";
     constexpr const char* ENTER_ALT_SCREEN = "\033[?1049h";
@@ -126,6 +128,7 @@ namespace {
         switch (item) {
             case MainMenuItem::NewGame:  return "New Game";
             case MainMenuItem::Analysis: return "Analysis";
+            case MainMenuItem::Puzzles:  return "Puzzles";
             case MainMenuItem::Theme:    return "Theme";
             case MainMenuItem::Settings: return "Engine Settings";
             case MainMenuItem::Help:     return "Help";
@@ -244,7 +247,7 @@ namespace {
     void renderMainMenuRoot(const AppContext& ctx, std::ostringstream& out) {
         out << " Chess by ax82l  v" << content::versionString() << "\n\n";
         static constexpr MainMenuItem kItems[] = {
-            MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Theme,
+            MainMenuItem::NewGame, MainMenuItem::Analysis, MainMenuItem::Puzzles, MainMenuItem::Theme,
             MainMenuItem::Settings, MainMenuItem::Help, MainMenuItem::About, MainMenuItem::Exit
         };
         for (MainMenuItem item : kItems) {
@@ -739,6 +742,40 @@ namespace {
         }
     }
 
+    void renderPuzzleSetup(const AppContext& ctx, std::ostringstream& out) {
+        out << " Puzzles\n\n";
+        for (const std::string& line : puzzleSetupHeader(ctx)) out << " " << line << "\n";
+        out << "\n";
+        std::vector<std::string> labels = puzzleSetupLabels(ctx);
+        if (labels.size() > 3) labels[3] = "Generate in background: " + colorizeState(ctx.puzzle.profile.backgroundGeneration);
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = (static_cast<int>(i) == ctx.puzzle.setupList.index);
+            out << menuItem(labels[i], selected) << "\n";
+        }
+        out << "\n Left/Right: change    Enter: select\n";
+        if (ctx.puzzle.setupList.index == 3) {
+            out << "\n";
+            for (const std::string& line : puzzleGeneratorLines(ctx)) out << " " << line << "\n";
+        }
+    }
+
+    void renderPuzzleScreen(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out) {
+        out << " Chess by ax82l  |  Puzzles\n\n";
+        std::vector<std::string> panel;
+        std::vector<std::string> labels = puzzleActionLabels(ctx);
+        for (size_t i = 0; i < labels.size(); i++) {
+            bool selected = ctx.puzzle.actionFocused && ctx.puzzle.actionList.index == static_cast<int>(i);
+            panel.push_back(panelItem(labels[i], ctx.puzzle.actionFocused, selected));
+        }
+        drawBoardGrid(ctx, board, hl, out, panel);
+        if (ctx.puzzle.session.active() && ctx.puzzle.priorStatus != puzzle::PriorResult::None) {
+            bool solvedBefore = ctx.puzzle.priorStatus == puzzle::PriorResult::Solved;
+            out << " " << (solvedBefore ? FG_GREEN : FG_RED) << BOLD << (solvedBefore ? "Solved" : "Failed") << RESET << "\n";
+        }
+        for (const std::string& line : puzzleInfoLines(ctx)) out << " " << line << "\n";
+        if (!ctx.statusMessage.empty()) out << "\n " << ctx.statusMessage << "\n";
+    }
+
     std::vector<std::string> timeControlLabels(const AppContext& ctx) {
         const TimeControlConfig& config = ctx.timeControl;
         std::vector<std::string> labels;
@@ -820,16 +857,20 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
             case MenuSubScreen::Help:       renderTextPage(ctx, content::helpLines(), out); break;
             case MenuSubScreen::About:      renderAboutScreen(ctx, out); break;
             case MenuSubScreen::AnalysisSetup: renderAnalysisSetup(ctx, out); break;
+            case MenuSubScreen::PuzzleSetup: renderPuzzleSetup(ctx, out); break;
+            case MenuSubScreen::PuzzleStats: renderTextPage(ctx, puzzleStatsPage(ctx), out); break;
             case MenuSubScreen::License:    renderTextPage(ctx, content::loadLicenseLines(ctx.engineManager.exeDirectory()), out); break;
         }
         if (!ctx.statusMessage.empty() && ctx.menu.subScreen != MenuSubScreen::Help && ctx.menu.subScreen != MenuSubScreen::About
-            && ctx.menu.subScreen != MenuSubScreen::License) {
+            && ctx.menu.subScreen != MenuSubScreen::License && ctx.menu.subScreen != MenuSubScreen::PuzzleStats) {
             out << " " << ctx.statusMessage << "\n";
         }
     } else if (ctx.state == AppState::InGame) {
         renderGameScreen(ctx, board, hl, out);
     } else if (ctx.state == AppState::InEditor) {
         renderEditorScreen(ctx, board, hl, out);
+    } else if (ctx.state == AppState::InPuzzle) {
+        renderPuzzleScreen(ctx, board, hl, out);
     } else {
         renderAnalysisScreen(ctx, board, hl, out);
     }
