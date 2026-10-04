@@ -42,6 +42,11 @@ struct GeneratorConfig {
     int minGapPlies = 12;
     int hardShare = 40;
     int hardProbes = 10;
+    bool mateHunt = true;
+    int mateHuntMaxMoves = 3;
+    int syntheticShare = 60;
+    int syntheticSamples = 700;
+    int syntheticMaxMoves = 5;
     int minVerifyDepth = 6;
 };
 
@@ -66,6 +71,10 @@ public:
     void setProgressCallback(ProgressFn fn) { progress_ = std::move(fn); }
     std::optional<Puzzle> next(const CancelFn& cancelFn);
     std::optional<Puzzle> build(const std::string& fenBeforeBlunder, const std::string& blunderUci, bool equality = false);
+    std::optional<Puzzle> buildMate(const std::string& fenBeforeBlunder, const std::string& blunderUci, int mateMoves);
+    bool randomTacticalPosition(std::string& fenOut);
+    static bool retroMove(const bb::Position& position, std::mt19937_64& rng, std::string& fenBefore, std::string& moveUci);
+    static int estimateMateRating(int mateMoves);
     const GeneratorStats& stats() const { return stats_; }
 
 private:
@@ -98,7 +107,10 @@ private:
     bb::Mv chooseMove(bb::Position& pos, int depth, int temperature, bool wild);
     Unique analyzeUnique(bb::Position& pos, int depth, uint64_t nodes, bool reliable, bool equality, int margin, bool minimal);
     int gapTier(bb::Position& pos, bb::Mv best, int score, int depth);
-    std::optional<Puzzle> buildFrom(bb::Position before, bb::Mv blunder, bool equality, bool cheap);
+    std::optional<Puzzle> buildFrom(bb::Position before, bb::Mv blunder, bool equality, bool cheap, int minDepth = 0);
+    void syntheticRound(const CancelFn& cancelled);
+    bool collect(std::optional<Puzzle>&& puzzle, int& acceptedHere);
+    bool randomTacticalPositionRaw(std::string& fenOut);
 };
 
 }

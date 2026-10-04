@@ -61,6 +61,8 @@ struct PendingSearch {
 };
 
 enum class GameResult { ONGOING, WHITE_WINS, BLACK_WINS, DRAW };
+constexpr int TEXT_PAGE_VIEWPORT = 22;
+
 enum class GameMode { PvP, PvE, EvE };
 enum class MainMenuItem { NewGame, Analysis, Puzzles, Theme, Settings, Help, About, Exit };
 

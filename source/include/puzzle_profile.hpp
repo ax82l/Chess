@@ -53,7 +53,7 @@ struct PuzzleProfile {
     int themeTotal[THEME_COUNT] = {};
     DifficultyMode difficulty = DifficultyMode::Normal;
     int themeFilter = -1;
-    bool backgroundGeneration = true;
+    bool backgroundGeneration = false;
 
     int attempts() const { return solved + failed; }
     PriorResult priorOf(const std::string& id) const;

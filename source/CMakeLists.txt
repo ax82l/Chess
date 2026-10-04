@@ -32,6 +32,7 @@ add_library(chess_core STATIC
     src/bb_position.cpp
     src/bb_eval.cpp
     src/bb_search.cpp
+    src/durable_file.cpp
     src/glicko2.cpp
     src/puzzle_types.cpp
     src/puzzle_themes.cpp

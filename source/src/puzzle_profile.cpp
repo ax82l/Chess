@@ -19,11 +19,14 @@
   */
 #include "puzzle_profile.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <climits>
 #include <fstream>
 #include <map>
 #include <sstream>
+#include "durable_file.hpp"
 #include <unistd.h>
 
 namespace chess::puzzle {
@@ -92,6 +95,11 @@ AttemptResult applyAttempt(PuzzleProfile& profile, Puzzle& puzzle, bool success,
 
     glicko2::Rating newPlayer = glicko2::update(playerBefore, {glicko2::Outcome{puzzleBefore, score}});
     glicko2::Rating newPuzzle = glicko2::update(puzzleBefore, {glicko2::Outcome{playerBefore, 1.0 - score}});
+    auto finite = [](const glicko2::Rating& r) {
+        return std::isfinite(r.rating) && std::isfinite(r.deviation) && std::isfinite(r.volatility);
+    };
+    if (!finite(newPlayer)) newPlayer = finite(playerBefore) ? playerBefore : glicko2::Rating{};
+    if (!finite(newPuzzle)) newPuzzle = finite(puzzleBefore) ? puzzleBefore : glicko2::Rating{};
 
     newPlayer.rating = std::clamp(newPlayer.rating, static_cast<double>(MIN_PUZZLE_RATING), static_cast<double>(MAX_PUZZLE_RATING));
     newPuzzle.rating = std::clamp(newPuzzle.rating, static_cast<double>(MIN_PUZZLE_RATING), static_cast<double>(MAX_PUZZLE_RATING));
@@ -157,13 +165,17 @@ std::vector<std::string> split(const std::string& s, char sep) {
 double toDouble(const std::string& s, double fallback) {
     char* end = nullptr;
     double v = std::strtod(s.c_str(), &end);
-    return end == s.c_str() ? fallback : v;
+    if (end == s.c_str() || !std::isfinite(v)) return fallback;
+    return v;
 }
 
 int toInt(const std::string& s, int fallback) {
     char* end = nullptr;
-    long v = std::strtol(s.c_str(), &end, 10);
-    return end == s.c_str() ? fallback : static_cast<int>(v);
+    long long v = std::strtoll(s.c_str(), &end, 10);
+    if (end == s.c_str()) return fallback;
+    if (v > INT_MAX) return INT_MAX;
+    if (v < INT_MIN) return INT_MIN;
+    return static_cast<int>(v);
 }
 
 }
@@ -204,7 +216,7 @@ bool loadProfile(PuzzleProfile& profile, const std::string& path) {
         Theme t;
         p.themeFilter = themeFromId(*v, t) ? static_cast<int>(t) : -1;
     }
-    if (auto v = get("background")) p.backgroundGeneration = (*v != "off");
+    if (auto v = get("bgGeneration")) p.backgroundGeneration = (*v == "on");
     if (auto v = get("history")) for (const auto& s : split(*v, ',')) p.history.push_back(toInt(s, 0));
     if (p.history.size() > HISTORY_CAP) p.history.erase(p.history.begin(), p.history.end() - HISTORY_CAP);
     if (auto v = get("recent")) p.recent = split(*v, ',');
@@ -247,7 +259,7 @@ bool saveProfile(const PuzzleProfile& p, const std::string& path) {
         out << "seconds=" << p.totalSeconds << '\n';
         out << "difficulty=" << static_cast<int>(p.difficulty) << '\n';
         out << "theme=" << (p.themeFilter >= 0 ? themeId(static_cast<Theme>(p.themeFilter)) : std::string("any")) << '\n';
-        out << "background=" << (p.backgroundGeneration ? "on" : "off") << '\n';
+        out << "bgGeneration=" << (p.backgroundGeneration ? "on" : "off") << '\n';
         out << "history=";
         for (size_t i = 0; i < p.history.size(); i++) out << (i ? "," : "") << p.history[i];
         out << '\n';
@@ -266,13 +278,14 @@ bool saveProfile(const PuzzleProfile& p, const std::string& path) {
         for (int i = 0; i < THEME_COUNT; i++) {
             if (p.themeTotal[i] > 0) out << "ts_" << themeId(static_cast<Theme>(i)) << '=' << p.themeSolved[i] << '/' << p.themeTotal[i] << '\n';
         }
-        if (!out.good()) return false;
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::remove(tmp.c_str());
+            return false;
+        }
     }
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::remove(tmp.c_str());
-        return false;
-    }
-    return true;
+    return commitTempFile(tmp, path);
 }
 
 }

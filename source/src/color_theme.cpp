@@ -172,8 +172,8 @@ RGB deriveLegalMoveDot(const RGB& highlightLight, const RGB& highlightDark) {
 double contrastRatio(const RGB& a, const RGB& b) {
     auto relLuminance = [](const RGB& c) {
         auto channel = [](int v) {
-            double c = v / 255.0;
-            return (c <= 0.03928) ? (c / 12.92) : std::pow((c + 0.055) / 1.055, 2.4);
+            double x = v / 255.0;
+            return (x <= 0.03928) ? (x / 12.92) : std::pow((x + 0.055) / 1.055, 2.4);
         };
         return 0.2126 * channel(c.r) + 0.7152 * channel(c.g) + 0.0722 * channel(c.b);
     };

@@ -110,14 +110,16 @@ void handlePromotionKey(AppContext& ctx, const KeyPress& kp,
 
 void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, const std::vector<Move>& legalMoves) {
     bool gameOver = (ctx.result != GameResult::ONGOING);
-    if (gameOver) ctx.gameMenu.focused = true;
+    bool menuOnly = gameOver || ctx.currentGameMode == GameMode::EvE;
+    if (menuOnly) ctx.gameMenu.focused = true;
 
     if (ctx.gameMenu.focused) {
         std::vector<std::string> labels = gameActionLabels(ctx);
         int itemCount = static_cast<int>(labels.size());
+        ctx.gameMenu.list.index = std::clamp(ctx.gameMenu.list.index, 0, itemCount - 1);
         if (kp.key == Key::Up)   { ctx.gameMenu.list.move(-1, itemCount); return; }
         if (kp.key == Key::Down) { ctx.gameMenu.list.move(1, itemCount); return; }
-        if ((kp.key == Key::Left || kp.key == Key::Escape) && !gameOver) { ctx.gameMenu.focused = false; return; }
+        if ((kp.key == Key::Left || kp.key == Key::Escape) && !menuOnly) { ctx.gameMenu.focused = false; return; }
         if (kp.key != Key::Enter) return;
 
         const std::string& item = labels[ctx.gameMenu.list.index];

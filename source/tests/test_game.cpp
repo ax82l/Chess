@@ -457,6 +457,52 @@ void testSettingsAtomicAndSanitized() {
 
 }
 
+void testEveBoardIsUntouchableAndMenuOnly() {
+    using chess::input::Key;
+    using chess::input::KeyPress;
+    auto press = [](Key k) { KeyPress kp; kp.key = k; return kp; };
+
+    AppContext ctx;
+    CommandRouter router;
+    ctx.state = AppState::InGame;
+    ctx.currentGameMode = GameMode::EvE;
+    ctx.result = GameResult::ONGOING;
+    ctx.gameMenu.focused = false;
+    Square cursorBefore = ctx.cursorSquare;
+    std::vector<Move> legal = ctx.board.generateLegalMoves();
+
+    std::vector<std::string> labels = gameActionLabels(ctx);
+    CHECK_EQ(labels.size(), static_cast<size_t>(3));
+    CHECK_EQ(labels[0], std::string("Stop"));
+    CHECK_EQ(labels[1], std::string("New game"));
+    CHECK_EQ(labels[2], std::string("Exit"));
+
+    handleGameKey(ctx, router, press(Key::Left), legal);
+    CHECK(ctx.gameMenu.focused);
+    for (Key k : {Key::Right, Key::Left, Key::Escape, Key::Enter}) {
+        if (k == Key::Enter) continue;
+        handleGameKey(ctx, router, press(k), legal);
+        CHECK(ctx.gameMenu.focused);
+        CHECK_EQ(static_cast<int>(ctx.cursorSquare), static_cast<int>(cursorBefore));
+        CHECK(!ctx.selectedSquare.has_value());
+    }
+
+    ctx.gameMenu.list.index = 0;
+    handleGameKey(ctx, router, press(Key::Down), legal);
+    CHECK_EQ(ctx.gameMenu.list.index, 1);
+    handleGameKey(ctx, router, press(Key::Down), legal);
+    CHECK_EQ(ctx.gameMenu.list.index, 2);
+    handleGameKey(ctx, router, press(Key::Down), legal);
+    CHECK_EQ(ctx.gameMenu.list.index, 0);
+    handleGameKey(ctx, router, press(Key::Up), legal);
+    CHECK_EQ(ctx.gameMenu.list.index, 2);
+    CHECK(ctx.gameMenu.focused);
+
+    ctx.gameMenu.list.index = 99;
+    handleGameKey(ctx, router, press(Key::Up), legal);
+    CHECK(ctx.gameMenu.list.index >= 0 && ctx.gameMenu.list.index < 3);
+}
+
 void testPromotionPicker() {
     using chess::input::Key;
     using chess::input::KeyPress;
@@ -537,6 +583,7 @@ int main() {
     testFenCommandsReportReason();
     testSettingsAtomicAndSanitized();
     testPromotionPicker();
+    testEveBoardIsUntouchableAndMenuOnly();
 
     std::remove(g_logPath.c_str());
     cmd = "rm -rf " + g_home;

@@ -40,6 +40,7 @@ uint64_t desiredMask(const PuzzleApp& app) {
 }
 
 constexpr int ENOUGH_NEAR = 40;
+constexpr int WIDEN_AFTER_SECONDS = 45;
 
 uint64_t themeMaskOf(const PuzzleApp& app) {
     return app.profile.themeFilter >= 0 ? themeBit(static_cast<Theme>(app.profile.themeFilter)) : 0;
@@ -123,48 +124,62 @@ bool startNextPuzzle(PuzzleApp& app, PuzzleApp::Clock::time_point now) {
     return true;
 }
 
+void widenWantedRange(PuzzleApp& app) {
+    app.widened = true;
+    app.worker.setWantedBuckets(app.bank.wantedBuckets());
+}
+
 void refreshWorker(PuzzleApp& app) {
-    bool wanted = app.profile.backgroundGeneration || app.awaitingPuzzle || app.bank.size() < 20;
-    uint64_t mask = app.awaitingPuzzle || app.bank.size() < 20 ? app.bank.wantedBuckets() : desiredMask(app);
+    bool wanted = app.profile.backgroundGeneration || app.awaitingPuzzle;
+    uint64_t mask = app.awaitingPuzzle ? app.bank.wantedBuckets() : desiredMask(app);
     bool needed = wanted && mask != 0 && (app.awaitingPuzzle || bankThinNearPlayer(app));
     if (!needed) {
         if (app.worker.running()) app.worker.stop();
+        app.widened = false;
         return;
     }
+    if (!app.worker.running()) app.widened = false;
+    if (app.widened) mask = app.bank.wantedBuckets();
     app.worker.start(app.rng(), app.bank.ids(), mask);
     app.worker.setWantedBuckets(mask);
 }
 
 void pumpPuzzles(PuzzleApp& app, PuzzleApp::Clock::time_point now, bool inPuzzleContext) {
     if (!app.loaded) return;
-    if (!inPuzzleContext) {
-        if (app.worker.running()) app.worker.stop();
-        return;
-    }
 
-    app.session.tick(now);
+    if (inPuzzleContext) {
+        app.session.tick(now);
 
-    if (auto outcome = app.session.takeOutcome()) {
-        Puzzle* stored = app.bank.findMutable(app.session.puzzle().id);
-        if (stored && app.priorStatus == PriorResult::None) {
-            app.lastResult = applyAttempt(app.profile, *stored, *outcome, app.session.elapsedSeconds(now));
-            app.priorStatus = app.profile.priorOf(stored->id);
-            app.bankDirty = true;
-            savePuzzleData(app);
-            refreshWorker(app);
+        if (auto outcome = app.session.takeOutcome()) {
+            Puzzle* stored = app.bank.findMutable(app.session.puzzle().id);
+            if (stored && app.priorStatus == PriorResult::None) {
+                app.lastResult = applyAttempt(app.profile, *stored, *outcome, app.session.elapsedSeconds(now));
+                app.priorStatus = app.profile.priorOf(stored->id);
+                app.bankDirty = true;
+                savePuzzleData(app);
+                refreshWorker(app);
+                app.lastWorkerCheck = now;
+            }
         }
     }
 
     std::vector<Puzzle> fresh = app.worker.drain();
-    if (!fresh.empty()) {
-        for (const Puzzle& p : fresh) {
-            if (app.bank.add(p, true)) app.bankDirty = true;
-        }
-        if (app.worker.running()) app.worker.setWantedBuckets(app.awaitingPuzzle ? app.bank.wantedBuckets() : desiredMask(app));
-        if (app.awaitingPuzzle) startNextPuzzle(app, now);
-        if (app.bankDirty && now - app.lastBankSave > std::chrono::seconds(30)) savePuzzleData(app);
+    for (const Puzzle& p : fresh) {
+        if (app.bank.add(p, true)) app.bankDirty = true;
     }
-    if (app.worker.running() && app.worker.gamesPlayed() > 0 && !app.awaitingPuzzle && !bankThinNearPlayer(app)) app.worker.stop();
+    if (!fresh.empty() && app.worker.running()) {
+        app.worker.setWantedBuckets(app.awaitingPuzzle || app.widened ? app.bank.wantedBuckets() : desiredMask(app));
+    }
+    if (app.worker.running() && !app.widened && app.worker.produced() == 0 && app.worker.runningSeconds() >= WIDEN_AFTER_SECONDS) {
+        widenWantedRange(app);
+    }
+    if (!fresh.empty() && app.awaitingPuzzle && inPuzzleContext) startNextPuzzle(app, now);
+
+    if (now - app.lastWorkerCheck >= std::chrono::seconds(1)) {
+        app.lastWorkerCheck = now;
+        refreshWorker(app);
+    }
+    if (app.bankDirty && now - app.lastBankSave > std::chrono::seconds(30)) savePuzzleData(app);
 }
 
 void resetPuzzleProgress(PuzzleApp& app) {
@@ -208,7 +223,8 @@ std::vector<std::string> generatorReport(const PuzzleApp& app) {
     lines.push_back("Generator details");
     if (w.running()) {
         lines.push_back("  State      Running (low priority)");
-        lines.push_back("  Running    " + clockLabel(w.runningSeconds()) + "    Games " + std::to_string(w.gamesPlayed()));
+        lines.push_back("  Running    " + clockLabel(w.runningSeconds()) + "    Threads " + std::to_string(w.threadCount()));
+        lines.push_back("  Games      " + std::to_string(w.gamesPlayed()));
         lines.push_back("  Scanned    " + std::to_string(w.positionsScanned()) + " positions, "
                         + std::to_string(w.candidatesFound()) + " candidates");
         std::string found = "  Found      " + std::to_string(w.produced()) + " new";
@@ -223,10 +239,11 @@ std::vector<std::string> generatorReport(const PuzzleApp& app) {
         lines.push_back(found);
         int since = w.secondsSinceLastFind();
         if (since >= 0) lines.push_back("  Last find  " + clockLabel(since) + " ago");
-        lines.push_back("  Wants      ratings " + ratingRanges(w.wantedBuckets()));
+        lines.push_back("  Wants      ratings " + ratingRanges(w.wantedBuckets()) + (app.widened ? " (widened)" : ""));
+        if (app.widened) lines.push_back("  Note       nothing found at your level yet, so any rating is accepted");
     } else if (!app.profile.backgroundGeneration) {
         lines.push_back("  State      Off");
-        lines.push_back("  Note       puzzles are only generated on demand");
+        lines.push_back("  Note       turn it on to grow the bank while you play");
     } else if (app.bank.size() >= 60 && near >= ENOUGH_NEAR) {
         lines.push_back("  State      Idle, you have enough puzzles");
     } else {
@@ -236,7 +253,7 @@ std::vector<std::string> generatorReport(const PuzzleApp& app) {
                     + " (needs " + std::to_string(ENOUGH_NEAR) + ")");
     lines.push_back("  Bank       " + std::to_string(app.bank.size()) + " total, " + std::to_string(unattemptedTotal)
                     + " not played yet");
-    lines.push_back("  Runs only while you are in the Puzzles screens.");
+    lines.push_back("  Works in the background from any screen.");
     return lines;
 }
 

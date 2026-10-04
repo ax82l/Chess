@@ -20,7 +20,9 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
+#include <set>
 #include <string>
 #include <thread>
 #include <vector>
@@ -35,35 +37,44 @@ public:
     PuzzleWorker(const PuzzleWorker&) = delete;
     PuzzleWorker& operator=(const PuzzleWorker&) = delete;
 
-    void start(uint64_t seed, std::vector<std::string> knownIds, uint64_t wantedBuckets);
+    static int defaultThreadCount();
+
+    void start(uint64_t seed, std::vector<std::string> knownIds, uint64_t wantedBuckets, int threads = 0);
     void stop();
-    bool running() const { return running_.load(); }
+    bool running() const { return alive_.load() > 0; }
     void setWantedBuckets(uint64_t mask) { wanted_.store(mask); }
 
     std::vector<Puzzle> drain();
-    uint64_t gamesPlayed() const { return games_.load(); }
+    int threadCount() const { return threadCount_.load(); }
+    uint64_t gamesPlayed() const;
     uint64_t produced() const { return produced_.load(); }
-    uint64_t positionsScanned() const { return positions_.load(); }
-    uint64_t candidatesFound() const { return candidates_.load(); }
+    uint64_t positionsScanned() const;
+    uint64_t candidatesFound() const;
     uint64_t wantedBuckets() const { return wanted_.load(); }
     int runningSeconds() const;
     int secondsSinceLastFind() const;
 
 private:
-    std::thread thread_;
+    struct Slot {
+        std::atomic<uint64_t> games{0};
+        std::atomic<uint64_t> positions{0};
+        std::atomic<uint64_t> candidates{0};
+    };
+
+    std::vector<std::thread> threads_;
+    std::vector<std::unique_ptr<Slot>> slots_;
     std::atomic<bool> stopRequested_{false};
-    std::atomic<bool> running_{false};
+    std::atomic<int> alive_{0};
+    std::atomic<int> threadCount_{0};
     std::atomic<uint64_t> wanted_{0};
-    std::atomic<uint64_t> games_{0};
     std::atomic<uint64_t> produced_{0};
-    std::atomic<uint64_t> positions_{0};
-    std::atomic<uint64_t> candidates_{0};
     std::atomic<long long> startedAtMs_{0};
     std::atomic<long long> lastFoundAtMs_{0};
     std::mutex mutex_;
     std::vector<Puzzle> ready_;
+    std::set<std::string> known_;
 
-    void run(uint64_t seed, std::vector<std::string> knownIds);
+    void run(size_t index, uint64_t seed);
 };
 
 }

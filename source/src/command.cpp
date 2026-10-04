@@ -112,6 +112,9 @@ CommandRouter::CommandRouter() {
         false, {AppState::MainMenu, AppState::InGame, AppState::InEditor},
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
 
+            std::string positionProblem = ctx.editorBoard.validationError();
+            if (!positionProblem.empty()) return {false, "Can't start from this position: " + positionProblem};
+
             cancelPendingSearch(ctx, "");
             if (ctx.gameEngineWhite) ctx.gameEngineWhite->quit();
             if (ctx.gameEngineBlack) ctx.gameEngineBlack->quit();
@@ -221,7 +224,11 @@ CommandRouter::CommandRouter() {
                 if (!ctx.editorBoard.loadFEN(fen, &fenError)) return {false, "Invalid FEN: " + fenError};
                 return {true, "Editor position updated."};
             }
-            if (!ctx.analysisBoard.loadFEN(fen, &fenError)) return {false, "Invalid FEN: " + fenError};
+            Board candidate;
+            if (!candidate.loadFEN(fen, &fenError)) return {false, "Invalid FEN: " + fenError};
+            std::string analysisProblem = candidate.validationError();
+            if (!analysisProblem.empty()) return {false, "Can't analyse this position: " + analysisProblem};
+            ctx.analysisBoard = candidate;
             ctx.analysisHistory.clear();
             ctx.analysisRedo.clear();
             ctx.analysisInfoLines.clear();

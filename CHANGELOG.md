@@ -1,7 +1,40 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
-## [0.4.0.p9] 2026-10-01
+## [0.4.0.p10] 2026-10-04
+
+### Fixed (from the phase 10 QA pass):
+- **P10-001** A profile or bank file containing `nan`, `inf` or `1e999` for rating, deviation or volatility used to load as-is and turn the shown rating into -2147483648 after one attempt. Non-finite values now fall back to the defaults, a bank line with a non-finite rating is rejected, and `applyAttempt` keeps the previous ratings if a Glicko-2 update ever returns a non-finite value.
+- **P10-002** Integer fields in the profile (`solved`, `failed`, `streak`, `seconds`, history...) wrapped around on overflow (`solved=99999999999` loaded as 1215752191). They are clamped to the int range now.
+- **P10-003** `Board::loadFEN` silently accepted an invalid side token (`x`), an invalid en-passant token (`z9`) and unsupported castling letters (`AHah`, which dropped the rights without a word). These are syntax errors and are now rejected. Legality (no kings, two kings, side-not-to-move in check, pawns on the back rank) stays accepted by `loadFEN` on purpose, because the position editor builds half-finished positions; the new `Board::validationError()` checks it, and it is applied where a position becomes playable: `/n` (new game from the editor) and `/ifen` in Analysis.
+- **P10-004** Signed overflow on huge halfmove/fullmove counters (`board.cpp`, found with UBSan). Counters are clamped when read (halfmove 0-9999, fullmove 1-999999) and saturate when incremented.
+- **P10-006** Shutdown order: the puzzle worker was stopped and the profile/bank saved after the terminal had already been restored, so a Ctrl+C in that window could kill the process before the save. Both now happen while the terminal guards are still alive.
+- **P10-007** Profile and bank files are written with flush check + `fsync` before the rename (new `durable_file.hpp/cpp`, same pattern as the settings file), so a crash or power loss cannot leave a renamed empty file.
+- **P10-008** `test_puzzle` no longer fails under sanitizers on a slow single core (wait deadlines raised to 240 s).
+- Shadowed lambda parameter in `color_theme.cpp` (the only compiler warning left in the project).
+
+### Changed :
+- **Why:** with Hardest (+400) on a 2009 profile the background generator wanted 2000-2899 and found nothing in a minute (8 threads, 55 games). The old source (blunders in weak self-play games) almost never produces puzzles that hard: about 5 of the 410 shipped puzzles were above 1500.
+- **Mate hunt in real games:** every position of every self-play game is checked with the exact forced-mate solver (mate in 2-3); only positions that really have a forced mate go to the expensive verification.
+- **Synthetic tactical positions:** small random positions (kings plus a few pieces, no pawns on the back ranks), the exact solver looks for forced mates of 2-5 moves, a retrograde step invents the opponent's last move so the puzzle still starts with a move being played, and the same strict search verifies the solution. Roughly 100 puzzles per minute per core instead of about one. `GeneratorConfig` has `syntheticShare` (60 %), `mateHunt`, `mateHuntMaxMoves`, `syntheticSamples`, `syntheticMaxMoves`.
+- **Mate ratings follow the mate length** (the search depth at which a mate becomes visible is erratic, so it no longer sets the rating alone): mate in 2 is around 800, in 3 around 1200, in 4 around 1550.
+- **Wanted range widens by itself:** if the generator finds nothing for 45 s, it accepts any rating that still has room in the bank, and the panel says so.
+- **Bug fixed in the generator:** a mate puzzle with more than one first move that mates in the same number of moves was accepted, but the puzzle screen only accepts the stored move, so a correct answer could be marked wrong. For mates longer than one move the first move must now be unique.
+- **Starter set rebuilt:** 801 puzzles (was 410). 11 shipped mate puzzles with an equally good alternative mate (`dw5gqj mdxxxx xmj46v 89670l edz84g 4palkl yfrunb 2l5xli pw834d tkl6iu 13833t`) and 2 whose stored move was not clearly best (`ynyymx wnkg8c`) were removed; 58 puzzles are rated 1700 or more (there were 3).
+- Tests: random tactical positions are valid, the retrograde move rebuilds the position, mate rating grows with length, synthetic puzzles are sound, generated mates never have equal alternatives (checked independently), the rating filter applies, the wanted range widens, the shipped seed loads and is legal.
+
+### Changed:
+- **Background generation is Off by default** and now uses the CPU properly: a pool of low-priority threads (one per core, at most 8, about 20 MB of search tables each) with a shared duplicate check and aggregated statistics. The profile key was renamed to `bgGeneration`, so everybody starts Off once; turn it on again in Puzzles -> Generate in background.
+- **Background generation works from any screen**, including the middle of a game against a stockfish-style engine. The puzzle data is loaded at start-up, the worker is started/stopped by the setting and by how many unplayed puzzles you have near your level, new puzzles are collected and saved (at most every 30 s, and on exit) wherever you are. Pressing Start with nothing to play still generates on demand, even if the option is Off.
+- The generator details panel also shows the thread count.
+- **EvE**: no board cursor and no selection; the arrows move only between Stop, New game and Exit (Escape/Left cannot move the focus to the board). The game-menu index is clamped when the number of items changes.
+- **Text screens** (Help, About, License, Puzzle statistics) show 22 lines instead of 14, same scrolling logic. In About, `[ View Full License ]` now sits right under `[ Exit ]` at the top.
+- Version string: `0.4.0-dev-phase10`.
+
+### Tests:
+- `test_board` +3 groups (FEN syntax errors, clamped counters, `validationError`), `test_game` +1 (EvE is menu-only), `test_puzzle` +8 (non-finite values, integer clamping, default-off and key rename, truncated and empty profile files, `commitTempFile`, worker running outside the puzzle screens and stopping when switched off, several threads without duplicate puzzles).
+
+## [0.4.0.p9] 2026-10-03
 
 ### Added:
 - **Puzzles** (main menu -> Puzzles). Rated tactics puzzles with adaptive difficulty. The opponent plays the move that created the position, then you must find the best move and every follow-up; the opponent's replies are played automatically. A wrong move fails the puzzle (you may keep trying), any move that gives checkmate is accepted, Hint (piece, then move), Solution and Skip count as a failure. After a puzzle: your rating change, the puzzle's rating change, its id and its themes. Typed moves (T) work too. Setup screen: Start, Difficulty (Easiest -400 / Easier -200 / Normal / Harder +200 / Hardest +400 relative to your rating), Theme filter, background generation on/off, Statistics, Reset rating.
@@ -16,13 +49,14 @@
 - Tests: `test_bitboard` (perft, magics, make/unmake + keys, agreement with `Board`, FEN validation, mates, search, stop callback) and `test_puzzle` (Glicko-2, themes, difficulty, serialization, bank, persistence, profile convergence to a hidden skill, session state machine, generator, worker lifecycle, app flow, stats). Both also pass under ASan + UBSan.
 - Files: `~/.chess_by_ax82l_puzzle_profile.txt` (rating, statistics, options) and `~/.chess_by_ax82l_puzzle_bank.txt` (puzzles you have generated or rated), both written atomically.
 
-### Fixed :
+### Fixed (found while testing on a phone):
 - **Rating farming.** Replaying the same puzzle used to raise your rating and lower the puzzle's every time (reproduced with an auto-clicker on a theme with one puzzle). Now each puzzle counts once per profile: the result (solved/failed) is stored in the profile (`done=` in the profile file). Meeting it again shows **Solved** in green or **Failed** in red and changes nothing; a solved puzzle can still be replayed for practice, a failed one is locked (position and Solution only) until Reset rating clears the record. `applyAttempt` itself refuses a second count, so no screen can bypass it.
 - The picker now prefers puzzles you have not played; already-played ones are shown only when nothing else matches. The "enough puzzles near you" check that decides whether the generator runs counts unplayed puzzles only, so a farmed theme makes the generator produce new ones.
 - Using Hint now counts as a failure immediately (it used to count only when you finished the puzzle), so hint-then-exit no longer leaves a free peek.
+- "Generate in background" is shown with the same green ON / red OFF as the other options.
 - Linking on Termux: removed `unordered_map`/`unordered_set` on strings (they needed a libc++ symbol missing from Termux's runtime).
 
-### Added :
+### Added (generator details):
 - Selecting "Generate in background" shows a live panel: state (running / idle / off / waiting), running time, games, positions scanned, candidates, new puzzles found with rate per minute, time since the last find, the rating ranges it is looking for, how many unplayed puzzles are near your target (it needs 40) and the bank size.
 - Tests: once-per-puzzle rating (50 replays change nothing), picker preference, locked sessions, hint accounting, a full replay/locking flow through the app layer with persistence, generator report, worker live stats (814 checks in `test_puzzle`).
 
@@ -56,7 +90,6 @@
 - Move generation uses make/unmake on one scratch board; game screen and analysis cache the legal-move list per `Board::revision()`; mate/stalemate detection uses `Board::hasLegalMoves()`.
 - CMake: `chess_core` static library, `-Wall -Wextra`, `-DCHESS_SANITIZE=ON` (ASan + UBSan), and a `tests/` suite (`ctest`). The suite always runs perft for the five standard positions and for pinned custom-castling positions, plus make/unmake FEN round trips for standard and custom castling.
 - Engines receive plain `position fen <current>` instead of a move list when the game contains a castling move that is not a standard two-square king move (custom castling), since UCI cannot express it.
-
 ## [0.4.0.p7] 2026-09-30
 
 ### Added:

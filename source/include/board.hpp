@@ -41,6 +41,9 @@ struct UndoInfo {
     Square castleRookTo = NO_SQUARE;
 };
 
+constexpr int MAX_HALFMOVE_CLOCK = 9999;
+constexpr int MAX_FULLMOVE_NUMBER = 999999;
+
 class Board {
 public:
     Board();
@@ -50,6 +53,8 @@ public:
     void clear();
 
     bool loadFEN(const std::string& fen, std::string* error = nullptr);
+
+    std::string validationError() const;
 
     std::string toFEN() const;
 

@@ -387,6 +387,65 @@ void testLoadFenStaysLenientAboutPositionContent() {
     CHECK(Board().loadFEN("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN w KQkq - 0 1"));
 }
 
+void testLoadFenRejectsSyntaxErrorsInOptionalFields() {
+    const char* bad[] = {
+        "4k3/8/8/8/8/8/8/4K3 x - - 0 1",
+        "4k3/8/8/8/8/8/8/4K3 W - - 0 1",
+        "4k3/8/8/8/8/8/8/4K3 w - z9 0 1",
+        "4k3/8/8/8/8/8/8/4K3 w - e 0 1",
+        "4k3/8/8/8/8/8/8/4K3 w AHah - 0 1",
+        "4k3/8/8/8/8/8/8/4K3 w KQx - 0 1",
+    };
+    for (const char* fen : bad) {
+        Board b;
+        std::string error;
+        CHECK(!b.loadFEN(fen, &error));
+        CHECK(!error.empty());
+    }
+    CHECK(Board().loadFEN("4k3/8/8/8/8/8/8/4K3 b - - 0 1"));
+    CHECK(Board().loadFEN("4k3/8/8/8/8/8/8/4K3 w - e3 0 1"));
+}
+
+void testFenCountersAreClamped() {
+    Board b;
+    CHECK(b.loadFEN("4k3/8/8/8/8/8/8/4K3 w - - 2147483647 2147483647"));
+    CHECK_EQ(b.halfmoveClock(), MAX_HALFMOVE_CLOCK);
+    CHECK_EQ(b.fullmoveNumber(), MAX_FULLMOVE_NUMBER);
+    play(b, "e1e2");
+    play(b, "e8e7");
+    CHECK_EQ(b.halfmoveClock(), MAX_HALFMOVE_CLOCK);
+    CHECK_EQ(b.fullmoveNumber(), MAX_FULLMOVE_NUMBER);
+
+    CHECK(b.loadFEN("4k3/8/8/8/8/8/8/4K3 w - - -5 0"));
+    CHECK_EQ(b.halfmoveClock(), 0);
+    CHECK_EQ(b.fullmoveNumber(), 1);
+    CHECK(b.loadFEN("4k3/8/8/8/8/8/8/4K3 w - -"));
+    CHECK_EQ(b.halfmoveClock(), 0);
+    CHECK_EQ(b.fullmoveNumber(), 1);
+}
+
+void testValidationErrorFindsIllegalPositions() {
+    struct Case { const char* fen; bool ok; };
+    const Case cases[] = {
+        {"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", true},
+        {"4k3/8/8/8/8/8/8/4K3 w - - 0 1", true},
+        {"8/8/8/8/8/8/8/8 w - - 0 1", false},
+        {"4k3/8/8/8/8/8/8/4K2K w - - 0 1", false},
+        {"4k3/4K3/8/8/8/8/8/8 w - - 0 1", false},
+        {"4kR2/8/8/8/8/8/8/4K3 w - - 0 1", false},
+        {"P3k3/8/8/8/8/8/8/4K3 w - - 0 1", false},
+        {"4k3/8/8/8/8/8/8/p3K3 w - - 0 1", false},
+        {"4k3/8/8/8/8/8/4r3/4K3 w - - 0 1", true},
+    };
+    for (const Case& c : cases) {
+        Board b;
+        CHECK(b.loadFEN(c.fen));
+        std::string problem = b.validationError();
+        if (c.ok != problem.empty()) std::fprintf(stderr, "validationError mismatch: %s -> '%s'\n", c.fen, problem.c_str());
+        CHECK_EQ(problem.empty(), c.ok);
+    }
+}
+
 void testClear() {
     Board b;
     b.clear();
@@ -439,6 +498,9 @@ int main() {
     testLoadFenRejectsInvalidCharacters();
     testLoadFenNeverLeavesPartialState();
     testLoadFenStaysLenientAboutPositionContent();
+    testLoadFenRejectsSyntaxErrorsInOptionalFields();
+    testFenCountersAreClamped();
+    testValidationErrorFindsIllegalPositions();
     testClear();
     testHasLegalMoves();
     testRevisionTracksMutations();

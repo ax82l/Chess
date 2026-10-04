@@ -166,14 +166,14 @@ void updatePuzzles(AppContext& ctx) {
     if (!app.loaded) return;
     std::string before = app.lastPuzzleId;
     bool inContext = puzzleContextActive(ctx);
+    if (!inContext) {
+        app.awaitingPuzzle = false;
+        if (app.session.active()) app.session.clear();
+    }
     puzzle::pumpPuzzles(app, puzzle::PuzzleApp::Clock::now(), inContext);
     if (inContext && app.lastPuzzleId != before && app.session.active()) {
         enterPuzzleScreen(ctx);
         ctx.statusMessage.clear();
-    }
-    if (!inContext) {
-        app.awaitingPuzzle = false;
-        if (app.session.active()) app.session.clear();
     }
 }
 
@@ -276,8 +276,7 @@ void handlePuzzleSetupKey(AppContext& ctx, const KeyPress& kp) {
 }
 
 void handlePuzzleStatsKey(AppContext& ctx, const KeyPress& kp) {
-    constexpr int viewport = 14;
-    int maxScroll = std::max(0, static_cast<int>(puzzleStatsPage(ctx).size()) - viewport);
+    int maxScroll = std::max(0, static_cast<int>(puzzleStatsPage(ctx).size()) - TEXT_PAGE_VIEWPORT);
     if (kp.key == Key::Escape) {
         ctx.menu.subScreen = MenuSubScreen::PuzzleSetup;
         return;

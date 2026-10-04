@@ -327,8 +327,7 @@ void handleGameRulesKey(AppContext& ctx, const KeyPress& kp) {
 }
 
 void handleTextPageKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
-    constexpr int viewport = 14;
-    int maxScroll = std::max(0, static_cast<int>(lineCount) - viewport);
+    int maxScroll = std::max(0, static_cast<int>(lineCount) - TEXT_PAGE_VIEWPORT);
 
     if (kp.key == Key::Escape) {
         ctx.menu.subScreen = MenuSubScreen::None;
@@ -348,8 +347,7 @@ void handleTextPageKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
 }
 
 void handleAboutKey(AppContext& ctx, const KeyPress& kp) {
-    constexpr int viewport = 14;
-    int maxScroll = std::max(0, static_cast<int>(content::aboutLines().size()) - viewport);
+    int maxScroll = std::max(0, static_cast<int>(content::aboutLines().size()) - TEXT_PAGE_VIEWPORT);
 
     if (kp.key == Key::Escape) {
         ctx.menu.subScreen = MenuSubScreen::None;
@@ -357,31 +355,39 @@ void handleAboutKey(AppContext& ctx, const KeyPress& kp) {
         return;
     }
     if (ctx.menu.textAtExit) {
-        if (kp.key == Key::Down) ctx.menu.textAtExit = false;
-        else if (kp.key == Key::Enter) { ctx.menu.subScreen = MenuSubScreen::None; ctx.menu.aboutAtLicenseLink = false; }
+        if (kp.key == Key::Down) {
+            ctx.menu.textAtExit = false;
+            ctx.menu.aboutAtLicenseLink = true;
+        } else if (kp.key == Key::Enter) {
+            ctx.menu.subScreen = MenuSubScreen::None;
+            ctx.menu.aboutAtLicenseLink = false;
+        }
         return;
     }
     if (ctx.menu.aboutAtLicenseLink) {
-        if (kp.key == Key::Up) ctx.menu.aboutAtLicenseLink = false;
-        else if (kp.key == Key::Enter) {
+        if (kp.key == Key::Up) {
+            ctx.menu.aboutAtLicenseLink = false;
+            ctx.menu.textAtExit = true;
+        } else if (kp.key == Key::Down) {
+            ctx.menu.aboutAtLicenseLink = false;
+        } else if (kp.key == Key::Enter) {
             ctx.menu.subScreen = MenuSubScreen::License;
             ctx.menu.textScrollTop = 0;
             ctx.menu.textAtExit = false;
+            ctx.menu.aboutAtLicenseLink = false;
         }
         return;
     }
     if (kp.key == Key::Up) {
-        if (ctx.menu.textScrollTop <= 0) ctx.menu.textAtExit = true;
+        if (ctx.menu.textScrollTop <= 0) ctx.menu.aboutAtLicenseLink = true;
         else ctx.menu.textScrollTop--;
     } else if (kp.key == Key::Down) {
-        if (ctx.menu.textScrollTop >= maxScroll) ctx.menu.aboutAtLicenseLink = true;
-        else ctx.menu.textScrollTop++;
+        ctx.menu.textScrollTop = std::min(ctx.menu.textScrollTop + 1, maxScroll);
     }
 }
 
 void handleLicenseKey(AppContext& ctx, const KeyPress& kp, size_t lineCount) {
-    constexpr int viewport = 14;
-    int maxScroll = std::max(0, static_cast<int>(lineCount) - viewport);
+    int maxScroll = std::max(0, static_cast<int>(lineCount) - TEXT_PAGE_VIEWPORT);
 
     if (kp.key == Key::Escape) { ctx.menu.subScreen = MenuSubScreen::About; return; }
     if (ctx.menu.textAtExit) {

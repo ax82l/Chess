@@ -58,11 +58,13 @@ struct PuzzleApp {
 
     std::optional<AttemptResult> lastResult;
     PriorResult priorStatus = PriorResult::None;
+    bool widened = false;
     std::string lastPuzzleId;
     bool awaitingPuzzle = false;
     bool bankDirty = false;
     bool savedWhiteAtBottom = true;
     Clock::time_point lastBankSave{};
+    Clock::time_point lastWorkerCheck{};
 
     ~PuzzleApp();
 };
@@ -73,6 +75,7 @@ void pumpPuzzles(PuzzleApp& app, PuzzleApp::Clock::time_point now, bool inPuzzle
 void savePuzzleData(PuzzleApp& app);
 void resetPuzzleProgress(PuzzleApp& app);
 void refreshWorker(PuzzleApp& app);
+void widenWantedRange(PuzzleApp& app);
 std::string workerStatusLine(const PuzzleApp& app);
 std::vector<std::string> generatorReport(const PuzzleApp& app);
 int unattemptedNear(const PuzzleApp& app);

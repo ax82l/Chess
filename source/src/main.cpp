@@ -111,6 +111,8 @@ int main(int argc, char** argv) {
     CommandRouter router;
     loadSettings(ctx.settings);
     ctx.engineManager.init(argc > 0 ? argv[0] : "");
+    puzzle::loadPuzzleData(ctx.puzzle, ctx.engineManager.exeDirectory());
+    puzzle::refreshWorker(ctx.puzzle);
 
     {
     ScreenGuard screenGuard;
@@ -141,6 +143,7 @@ int main(int argc, char** argv) {
         pumpEngineTurn(ctx);
         pumpPendingSearch(ctx);
         if (ctx.state == AppState::InGame) refreshGameResult(ctx);
+        if (ctx.state == AppState::InGame && ctx.currentGameMode == GameMode::EvE) ctx.gameMenu.focused = true;
         updatePuzzles(ctx);
 
         if (ctx.hintFrom.has_value() && std::chrono::steady_clock::now() >= ctx.hintExpiresAt) {
@@ -254,7 +257,7 @@ int main(int argc, char** argv) {
                            && ctx.clock.enabled() && ctx.clock.running();
         bool puzzleBusy = ctx.state == AppState::InPuzzle && ctx.puzzle.session.active()
                           && (ctx.puzzle.session.waiting() || ctx.puzzle.session.phase() == puzzle::PuzzlePhase::Solving);
-        bool puzzleBackground = puzzleContextActive(ctx) && (ctx.puzzle.worker.running() || ctx.puzzle.awaitingPuzzle);
+        bool puzzleBackground = ctx.puzzle.worker.running() || ctx.puzzle.awaitingPuzzle;
         int pollMs = (inThemeScreen || engineTurnActive || hintActive || (puzzleBusy && ctx.puzzle.session.waiting())) ? 30
                    : (clockActive ? 50 : (puzzleBusy ? 500 : (puzzleBackground ? 700 : -1)));
         KeyPress kp = input::readKey(pollMs, ctx.chatOpen);
@@ -350,10 +353,11 @@ int main(int argc, char** argv) {
             continue;
         }
     }
-    }
 
     ctx.puzzle.worker.stop();
     if (ctx.puzzle.loaded) puzzle::savePuzzleData(ctx.puzzle);
+    }
+
     if (ctx.quitRequested) std::cout << "\nGoodbye!\n";
     return 0;
 }

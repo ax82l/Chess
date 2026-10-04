@@ -46,7 +46,6 @@ namespace {
     constexpr const char* LEAVE_ALT_SCREEN = "\033[?1049l";
     constexpr const char* CURSOR_HOME = "\033[H";
     constexpr const char* CLEAR_TO_END = "\033[0J";
-    constexpr int TEXT_PAGE_VIEWPORT = 14;
     std::string lastFrame_;
     bool frameValid_ = false;
 
@@ -463,14 +462,14 @@ namespace {
 
     void renderAboutScreen(const AppContext& ctx, std::ostringstream& out) {
         const auto& lines = content::aboutLines();
-        out << textButton("[ Exit ]", ctx.menu.textAtExit) << "\n\n";
+        out << textButton("[ Exit ]", ctx.menu.textAtExit) << "\n";
+        out << textButton("[ View Full License ]", ctx.menu.aboutAtLicenseLink) << "\n\n";
         int maxScroll = std::max(0, static_cast<int>(lines.size()) - TEXT_PAGE_VIEWPORT);
         int top = std::clamp(ctx.menu.textScrollTop, 0, maxScroll);
         for (int i = 0; i < TEXT_PAGE_VIEWPORT; i++) {
             int idx = top + i;
             out << " " << (idx < static_cast<int>(lines.size()) ? lines[idx] : "") << "\n";
         }
-        out << "\n" << textButton("[ View Full License ]", ctx.menu.aboutAtLicenseLink) << "\n";
     }
 
     void renderConfirm(const AppContext& ctx, std::ostringstream& out) {

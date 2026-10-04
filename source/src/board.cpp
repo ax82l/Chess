@@ -53,7 +53,10 @@ bool Board::parseFEN(const std::string& fen, std::string& error) {
         error = "A FEN needs at least 4 space-separated fields.";
         return false;
     }
-    ss >> halfmove >> fullmove;
+    if (!(ss >> halfmove)) halfmove = 0;
+    if (!(ss >> fullmove)) fullmove = 1;
+    halfmove = std::clamp(halfmove, 0, MAX_HALFMOVE_CLOCK);
+    fullmove = std::clamp(fullmove, 1, MAX_FULLMOVE_NUMBER);
 
     int file = 0, rank = 7;
     for (char c : boardPart) {
@@ -81,14 +84,34 @@ bool Board::parseFEN(const std::string& fen, std::string& error) {
         file++;
     }
 
+    if (sideStr != "w" && sideStr != "b") {
+        error = "The side to move must be 'w' or 'b'.";
+        return false;
+    }
     sideToMove_ = (sideStr == "b") ? Color::BLACK : Color::WHITE;
 
+    if (castleStr != "-") {
+        for (char c : castleStr) {
+            if (c != 'K' && c != 'Q' && c != 'k' && c != 'q') {
+                error = "The castling field may only contain K, Q, k, q or '-'.";
+                return false;
+            }
+        }
+    }
     castleWK_ = castleStr.find('K') != std::string::npos;
     castleWQ_ = castleStr.find('Q') != std::string::npos;
     castleBK_ = castleStr.find('k') != std::string::npos;
     castleBQ_ = castleStr.find('q') != std::string::npos;
 
-    enPassantSquare_ = (epStr == "-") ? NO_SQUARE : squareFromString(epStr);
+    enPassantSquare_ = NO_SQUARE;
+    if (epStr != "-") {
+        Square ep = squareFromString(epStr);
+        if (ep == NO_SQUARE) {
+            error = "The en passant field must be '-' or a square such as e3.";
+            return false;
+        }
+        enPassantSquare_ = ep;
+    }
 
     halfmoveClock_ = halfmove;
     fullmoveNumber_ = fullmove;
@@ -105,6 +128,21 @@ bool Board::loadFEN(const std::string& fen, std::string* error) {
     candidate.touch();
     *this = candidate;
     return true;
+}
+
+std::string Board::validationError() const {
+    int whiteKings = 0, blackKings = 0;
+    for (Square sq = 0; sq < 64; sq++) {
+        const Piece& p = squares_[sq];
+        if (p.type == PieceType::KING) (p.color == Color::WHITE ? whiteKings : blackKings)++;
+        if (p.type == PieceType::PAWN && (rankOf(sq) == 0 || rankOf(sq) == 7)) {
+            return "A pawn cannot stand on the first or last rank.";
+        }
+    }
+    if (whiteKings != 1 || blackKings != 1) return "Each side needs exactly one king.";
+    Color waiting = (sideToMove_ == Color::WHITE) ? Color::BLACK : Color::WHITE;
+    if (isInCheck(waiting)) return "The side that is not to move cannot be in check.";
+    return "";
 }
 
 bool Board::operator==(const Board& other) const {
@@ -557,9 +595,9 @@ void Board::makeMove(const Move& move, UndoInfo& undo) {
     clearRookRight(move.to);
 
     if (moving.type == PieceType::PAWN || move.isCapture()) halfmoveClock_ = 0;
-    else halfmoveClock_++;
+    else if (halfmoveClock_ < MAX_HALFMOVE_CLOCK) halfmoveClock_++;
 
-    if (us == Color::BLACK) fullmoveNumber_++;
+    if (us == Color::BLACK && fullmoveNumber_ < MAX_FULLMOVE_NUMBER) fullmoveNumber_++;
     sideToMove_ = opposite(sideToMove_);
     touch();
 }

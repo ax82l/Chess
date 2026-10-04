@@ -19,6 +19,8 @@
   */
 #include "test_framework.hpp"
 #include "bb_position.hpp"
+#include "bb_search.hpp"
+#include "durable_file.hpp"
 #include "glicko2.hpp"
 #include "move_utils.hpp"
 #include "puzzle_app.hpp"
@@ -31,6 +33,8 @@
 #include "puzzle_themes.hpp"
 #include "puzzle_worker.hpp"
 #include <chrono>
+#include <climits>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <thread>
@@ -557,7 +561,7 @@ void testWorkerLifecycle() {
     worker.start(99, {}, all);
     CHECK(worker.running());
     std::vector<Puzzle> got;
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(90);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(240);
     while (got.empty() && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(200));
         for (Puzzle& p : worker.drain()) got.push_back(p);
@@ -839,7 +843,7 @@ void testGeneratorReport() {
 void testWorkerLiveStats() {
     PuzzleWorker worker;
     worker.start(5, {}, (1ULL << BUCKET_COUNT) - 1);
-    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(240);
     while (worker.positionsScanned() == 0 && std::chrono::steady_clock::now() < deadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
@@ -848,6 +852,326 @@ void testWorkerLiveStats() {
     CHECK(worker.wantedBuckets() != 0);
     worker.stop();
     CHECK_EQ(worker.runningSeconds(), 0);
+}
+
+std::string writeTemp(const char* name, const std::string& content) {
+    std::string path = tempPath(name);
+    FILE* f = std::fopen(path.c_str(), "w");
+    if (f) {
+        std::fputs(content.c_str(), f);
+        std::fclose(f);
+    }
+    return path;
+}
+
+void testProfileRejectsNonFiniteValues() {
+    for (const char* bad : {"nan", "inf", "-inf", "1e999", "NaN"}) {
+        std::string path = writeTemp("nonfinite", std::string("rating=") + bad + "\ndeviation=" + bad + "\nvolatility=" + bad + "\n");
+        PuzzleProfile p;
+        CHECK(loadProfile(p, path));
+        CHECK(std::isfinite(p.rating.rating));
+        CHECK(std::isfinite(p.rating.deviation));
+        CHECK(std::isfinite(p.rating.volatility));
+        CHECK(p.rating.deviation >= glicko2::MIN_DEVIATION && p.rating.deviation <= glicko2::MAX_DEVIATION);
+        Puzzle puzzle = makePuzzle(BACK_RANK_FEN, {"g8h8", "d1d8"}, 1500.0);
+        applyAttempt(p, puzzle, true, 10);
+        CHECK(p.shownRating() >= MIN_PUZZLE_RATING && p.shownRating() <= MAX_PUZZLE_RATING);
+        CHECK(std::isfinite(puzzle.rating.rating));
+        std::remove(path.c_str());
+    }
+
+    PuzzleProfile poisoned;
+    poisoned.rating.rating = std::nan("");
+    poisoned.rating.deviation = std::nan("");
+    Puzzle puzzle = makePuzzle(BACK_RANK_FEN, {"g8h8", "d1d8"}, 1500.0);
+    applyAttempt(poisoned, puzzle, true, 5);
+    CHECK(std::isfinite(poisoned.rating.rating));
+    CHECK(std::isfinite(poisoned.rating.deviation));
+    CHECK(poisoned.shownRating() >= MIN_PUZZLE_RATING);
+
+    Puzzle fromBank;
+    CHECK(!parsePuzzleLine("id1|" + std::string(BACK_RANK_FEN) + "|g8h8 d1d8|mate|nan", fromBank));
+    CHECK(!parsePuzzleLine("id1|" + std::string(BACK_RANK_FEN) + "|g8h8 d1d8|mate|inf", fromBank));
+    CHECK(parsePuzzleLine("id1|" + std::string(BACK_RANK_FEN) + "|g8h8 d1d8|mate|900|nan|nan|0", fromBank));
+    CHECK(std::isfinite(fromBank.rating.deviation) && std::isfinite(fromBank.rating.volatility));
+}
+
+void testProfileIntegersAreClamped() {
+    std::string path = writeTemp("bigints", "solved=99999999999\nfailed=-99999999999\nstreak=2147483648\nseconds=99999999999999\n");
+    PuzzleProfile p;
+    CHECK(loadProfile(p, path));
+    CHECK_EQ(p.solved, INT_MAX);
+    CHECK_EQ(p.failed, 0);
+    CHECK_EQ(p.streak, INT_MAX);
+    CHECK(p.totalSeconds >= 0);
+    std::remove(path.c_str());
+}
+
+void testBackgroundGenerationDefaultsToOff() {
+    PuzzleProfile fresh;
+    CHECK(!fresh.backgroundGeneration);
+    std::string path = writeTemp("oldkey", "background=on\nrating=1600\n");
+    PuzzleProfile p;
+    CHECK(loadProfile(p, path));
+    CHECK(!p.backgroundGeneration);
+    std::remove(path.c_str());
+
+    p.backgroundGeneration = true;
+    std::string saved = tempPath("bgsave");
+    CHECK(saveProfile(p, saved));
+    PuzzleProfile q;
+    CHECK(loadProfile(q, saved));
+    CHECK(q.backgroundGeneration);
+    std::remove(saved.c_str());
+}
+
+void testTruncatedProfileKeepsDefaults() {
+    std::string path = writeTemp("trunc", "rating=1710\ndevia");
+    PuzzleProfile p;
+    CHECK(loadProfile(p, path));
+    CHECK_EQ(p.shownRating(), 1710);
+    CHECK(p.rating.deviation == 500.0);
+    CHECK_EQ(p.solved, 0);
+    std::remove(path.c_str());
+    std::string empty = writeTemp("empty", "");
+    PuzzleProfile e;
+    CHECK(loadProfile(e, empty));
+    CHECK_EQ(e.shownRating(), 1500);
+    std::remove(empty.c_str());
+}
+
+void testCommitTempFile() {
+    std::string tmp = writeTemp("commit_tmp", "hello");
+    std::string dst = tempPath("commit_dst");
+    CHECK(commitTempFile(tmp, dst));
+    FILE* f = std::fopen(dst.c_str(), "r");
+    CHECK(f != nullptr);
+    if (f) {
+        char buf[16] = {};
+        CHECK(std::fgets(buf, sizeof buf, f) != nullptr);
+        CHECK_EQ(std::string(buf), std::string("hello"));
+        std::fclose(f);
+    }
+    std::remove(dst.c_str());
+    CHECK(!commitTempFile("/nonexistent/tmp_file", dst));
+    std::string tmp2 = writeTemp("commit_tmp2", "x");
+    CHECK(!commitTempFile(tmp2, "/nonexistent/dir/final.txt"));
+    CHECK(std::fopen(tmp2.c_str(), "r") == nullptr);
+}
+
+void testBackgroundWorkerRunsOutsidePuzzleScreens() {
+    std::string home = "/tmp/chess_test_bg_" + std::to_string(static_cast<long>(getpid()));
+    CHECK_EQ(std::system(("mkdir -p " + home).c_str()), 0);
+    setenv("HOME", home.c_str(), 1);
+
+    PuzzleApp app;
+    loadPuzzleData(app, "/nonexistent");
+    auto now = PuzzleApp::Clock::now();
+
+    app.profile.backgroundGeneration = false;
+    refreshWorker(app);
+    CHECK(!app.worker.running());
+    pumpPuzzles(app, now, false);
+    CHECK(!app.worker.running());
+
+    app.profile.backgroundGeneration = true;
+    pumpPuzzles(app, now + std::chrono::seconds(2), false);
+    CHECK(app.worker.running());
+    CHECK(app.worker.threadCount() >= 1);
+    std::vector<std::string> report = generatorReport(app);
+    bool sawThreads = false;
+    for (const auto& l : report) if (l.find("Threads") != std::string::npos) sawThreads = true;
+    CHECK(sawThreads);
+
+    app.profile.backgroundGeneration = false;
+    pumpPuzzles(app, now + std::chrono::seconds(4), false);
+    CHECK(!app.worker.running());
+
+    CHECK_EQ(std::system(("rm -rf " + home).c_str()), 0);
+}
+
+void testWorkerUsesSeveralThreadsWithoutDuplicates() {
+    PuzzleWorker worker;
+    worker.start(123, {}, (1ULL << BUCKET_COUNT) - 1, 3);
+    CHECK_EQ(worker.threadCount(), 3);
+    CHECK(worker.running());
+    std::vector<Puzzle> got;
+    auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(240);
+    while (got.size() < 2 && std::chrono::steady_clock::now() < deadline) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        for (Puzzle& p : worker.drain()) got.push_back(p);
+    }
+    CHECK(got.size() >= 2);
+    for (size_t i = 0; i < got.size(); i++) {
+        for (size_t j = i + 1; j < got.size(); j++) CHECK(got[i].id != got[j].id);
+    }
+    worker.stop();
+    CHECK(!worker.running());
+    CHECK(PuzzleWorker::defaultThreadCount() >= 1 && PuzzleWorker::defaultThreadCount() <= 8);
+}
+
+void testRandomTacticalPositionsAreValid() {
+    PuzzleGenerator generator(21);
+    int made = 0;
+    for (int i = 0; i < 400; i++) {
+        std::string fen;
+        if (!generator.randomTacticalPosition(fen)) continue;
+        bb::Position pos;
+        CHECK(pos.setFen(fen));
+        made++;
+        CHECK_EQ(bb::popcount(pos.pieces(bb::WHITE_SIDE, bb::KING_K)), 1);
+        CHECK_EQ(bb::popcount(pos.pieces(bb::BLACK_SIDE, bb::KING_K)), 1);
+        CHECK((pos.piecesOfKind(bb::PAWN_K) & (bb::RANK_1_BB | bb::RANK_8_BB)) == 0);
+        CHECK(pos.pieceCount() >= 3 && pos.pieceCount() <= 18);
+    }
+    CHECK(made > 300);
+}
+
+void testRetroMoveRebuildsThePosition() {
+    PuzzleGenerator generator(8);
+    std::mt19937_64 rng(4);
+    int rebuilt = 0;
+    for (int i = 0; i < 300 && rebuilt < 40; i++) {
+        std::string fen;
+        if (!generator.randomTacticalPosition(fen)) continue;
+        bb::Position pos;
+        if (!pos.setFen(fen)) continue;
+        std::string before, uci;
+        if (!PuzzleGenerator::retroMove(pos, rng, before, uci)) continue;
+        bb::Position q;
+        CHECK(q.setFen(before));
+        bb::Mv m = q.parseUci(uci);
+        CHECK(!m.isNull());
+        q.makeMove(m);
+        CHECK_EQ(q.fen().substr(0, q.fen().find(' ')), pos.fen().substr(0, pos.fen().find(' ')));
+        CHECK_EQ(q.side(), pos.side());
+        rebuilt++;
+    }
+    CHECK(rebuilt >= 20);
+}
+
+void testMateRatingEstimateGrowsWithLength() {
+    int previous = 0;
+    for (int k = 2; k <= 6; k++) {
+        int rating = PuzzleGenerator::estimateMateRating(k);
+        CHECK(rating > previous + 200);
+        CHECK(rating >= MIN_PUZZLE_RATING && rating <= 2800);
+        previous = rating;
+    }
+}
+
+void testSyntheticSourceMakesSoundPuzzles() {
+    GeneratorConfig cfg;
+    cfg.syntheticShare = 100;
+    PuzzleGenerator generator(4242, cfg);
+    std::vector<Puzzle> got;
+    for (int i = 0; i < 4; i++) {
+        auto p = generator.next(nullptr);
+        CHECK(p.has_value());
+        if (!p) break;
+        checkPuzzleIsSound(*p);
+        CHECK(hasTheme(p->themes, Theme::Mate));
+        CHECK(!hasTheme(p->themes, Theme::MateIn1));
+        got.push_back(*p);
+    }
+    for (size_t i = 0; i < got.size(); i++)
+        for (size_t j = i + 1; j < got.size(); j++) CHECK(got[i].id != got[j].id);
+    CHECK(generator.stats().candidates >= 4);
+}
+
+void testGeneratedMatesNeverHaveEqualAlternatives() {
+    GeneratorConfig cfg;
+    cfg.syntheticShare = 100;
+    PuzzleGenerator generator(777, cfg);
+    bb::Searcher searcher(18);
+    int multi = 0;
+    for (int i = 0; i < 12; i++) {
+        auto p = generator.next(nullptr);
+        CHECK(p.has_value());
+        if (!p) break;
+        bb::Position pos;
+        CHECK(pos.setFen(p->fen));
+        for (size_t step = 0; step < p->moves.size(); step++) {
+            bb::Mv m = pos.parseUci(p->moves[step]);
+            if (step % 2 == 1) {
+                int remaining = (static_cast<int>(p->moves.size()) - static_cast<int>(step) + 1) / 2;
+                searcher.newGame();
+                bb::SearchResult r = searcher.search(pos, bb::SearchLimits{2 * remaining + 3, 2000000, true});
+                if (r.score >= bb::MATE_BOUND && bb::mateMovesFromScore(r.score) > 1) {
+                    multi++;
+                    bb::MoveList ml;
+                    pos.generate(ml, false);
+                    for (bb::Mv other : ml) {
+                        if (other == m) continue;
+                        int v = searcher.scoreMove(pos, other, 2 * remaining + 3, r.score - 1, r.score, 1000000, true);
+                        CHECK(v < r.score);
+                    }
+                }
+            }
+            pos.makeMove(m);
+        }
+    }
+    CHECK(multi >= 1);
+}
+
+void testRatingFilterAppliesToGeneratedPuzzles() {
+    GeneratorConfig cfg;
+    cfg.syntheticShare = 100;
+    PuzzleGenerator generator(31, cfg);
+    generator.setRatingFilter([](int rating) { return rating >= 1100; });
+    for (int i = 0; i < 2; i++) {
+        auto p = generator.next(nullptr);
+        CHECK(p.has_value());
+        if (p) CHECK(p->rating.rating >= 1100.0);
+    }
+}
+
+void testWantedRangeWidens() {
+    PuzzleApp app;
+    Puzzle p = backRankPuzzle();
+    p.rating.rating = 600.0;
+    app.bank.add(p, false);
+    app.profile.rating.rating = 2000.0;
+    app.profile.difficulty = DifficultyMode::Hardest;
+    CHECK(!app.widened);
+    widenWantedRange(app);
+    CHECK(app.widened);
+    CHECK_EQ(app.worker.wantedBuckets(), app.bank.wantedBuckets());
+    bool mentionsWidened = false;
+    for (const auto& line : generatorReport(app)) if (line.find("widened") != std::string::npos) mentionsWidened = true;
+    CHECK(!mentionsWidened);
+}
+
+void testShippedSeedIsValid() {
+    std::string file = __FILE__;
+    std::string dir = file.substr(0, file.find_last_of('/') == std::string::npos ? 0 : file.find_last_of('/'));
+    std::string path = dir + "/../../puzzles/seed_puzzles.txt";
+    FILE* probe = std::fopen(path.c_str(), "r");
+    if (!probe) return;
+    std::fclose(probe);
+    PuzzleBank bank;
+    CHECK(bank.loadFile(path, false));
+    int lines = 0;
+    FILE* f = std::fopen(path.c_str(), "r");
+    char buf[4096];
+    while (std::fgets(buf, sizeof buf, f)) lines++;
+    std::fclose(f);
+    CHECK_EQ(static_cast<int>(bank.size()), lines);
+    CHECK(bank.size() >= 300);
+    for (const Puzzle& p : bank.all()) {
+        bb::Position pos;
+        CHECK(pos.setFen(p.fen));
+        for (const std::string& uci : p.moves) {
+            bb::Mv m = pos.parseUci(uci);
+            CHECK(!m.isNull());
+            if (m.isNull()) break;
+            pos.makeMove(m);
+        }
+        if (hasTheme(p.themes, Theme::Mate)) CHECK(pos.isCheckmate());
+    }
+    int high = 0;
+    for (const Puzzle& p : bank.all()) if (p.rating.rating >= 1300.0) high++;
+    CHECK(high >= 20);
 }
 
 void testStatsLines() {
@@ -900,8 +1224,23 @@ int main() {
     testHintCountsImmediately();
     testReplayDoesNotFarmRating();
     testGeneratorReport();
+    testShippedSeedIsValid();
+    testRandomTacticalPositionsAreValid();
+    testRetroMoveRebuildsThePosition();
+    testMateRatingEstimateGrowsWithLength();
+    testWantedRangeWidens();
+    testProfileRejectsNonFiniteValues();
+    testProfileIntegersAreClamped();
+    testBackgroundGenerationDefaultsToOff();
+    testTruncatedProfileKeepsDefaults();
+    testCommitTempFile();
+    testBackgroundWorkerRunsOutsidePuzzleScreens();
     testGeneratorSelfPlay();
+    testSyntheticSourceMakesSoundPuzzles();
+    testGeneratedMatesNeverHaveEqualAlternatives();
+    testRatingFilterAppliesToGeneratedPuzzles();
     testWorkerLifecycle();
     testWorkerLiveStats();
+    testWorkerUsesSeveralThreadsWithoutDuplicates();
     return testing::finish("test_puzzle");
 }

@@ -20,10 +20,12 @@
 #include "puzzle_bank.hpp"
 #include "bb_position.hpp"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include "durable_file.hpp"
 #include <unistd.h>
 
 namespace chess::puzzle {
@@ -68,7 +70,7 @@ bool parsePuzzleLine(const std::string& line, Puzzle& out) {
     p.themes = themesFromString(parts[3]);
     char* end = nullptr;
     double rating = std::strtod(parts[4].c_str(), &end);
-    if (end == parts[4].c_str()) return false;
+    if (end == parts[4].c_str() || !std::isfinite(rating)) return false;
     p.rating.rating = std::clamp(rating, static_cast<double>(MIN_PUZZLE_RATING), static_cast<double>(MAX_PUZZLE_RATING));
     p.rating.deviation = 220.0;
     p.rating.volatility = 0.06;
@@ -231,13 +233,14 @@ bool PuzzleBank::saveFile(const std::string& path) const {
         std::ofstream out(tmp, std::ios::trunc);
         if (!out.is_open()) return false;
         for (const Puzzle& p : puzzles_) out << serializePuzzle(p) << '\n';
-        if (!out.good()) return false;
+        out.flush();
+        if (!out.good()) {
+            out.close();
+            std::remove(tmp.c_str());
+            return false;
+        }
     }
-    if (std::rename(tmp.c_str(), path.c_str()) != 0) {
-        std::remove(tmp.c_str());
-        return false;
-    }
-    return true;
+    return commitTempFile(tmp, path);
 }
 
 }

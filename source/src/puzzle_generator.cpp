@@ -156,7 +156,7 @@ PuzzleGenerator::Unique PuzzleGenerator::analyzeUnique(Position& pos, int depth,
             if (analyst_.aborted()) return u;
             if (v >= r.score) {
                 breadth++;
-                if (breadth > 3) return u;
+                if (breadth > 3 || mateMovesFromScore(r.score) > 1) return u;
             }
         } else {
             int v = analyst_.scoreMove(pos, m, depth, r.score - margin - 1, r.score - margin, budget, reliable);
@@ -185,7 +185,7 @@ int PuzzleGenerator::gapTier(Position& pos, Mv best, int score, int depth) {
     return 150;
 }
 
-std::optional<Puzzle> PuzzleGenerator::buildFrom(Position before, Mv blunder, bool equality, bool cheap) {
+std::optional<Puzzle> PuzzleGenerator::buildFrom(Position before, Mv blunder, bool equality, bool cheap, int minDepth) {
     Position cur = before;
     std::vector<std::string> line;
     line.push_back(cur.toUci(blunder));
@@ -197,8 +197,8 @@ std::optional<Puzzle> PuzzleGenerator::buildFrom(Position before, Mv blunder, bo
     const std::string startFen = before.fen();
     const int margin = equality ? 250 : 150;
     const bool reliable = !cheap;
-    const int depth = cheap ? cfg_.scanDepth : cfg_.verifyDepth;
-    const uint64_t nodes = cheap ? cfg_.scanNodes : cfg_.verifyNodes;
+    const int depth = std::max(cheap ? cfg_.scanDepth : cfg_.verifyDepth, minDepth);
+    const uint64_t nodes = (cheap ? cfg_.scanNodes : cfg_.verifyNodes) * (minDepth > 8 ? 3 : 1);
 
     int solverMoves = 0;
     bool endedInMate = false;
@@ -262,7 +262,7 @@ std::optional<Puzzle> PuzzleGenerator::buildFrom(Position before, Mv blunder, bo
     p.themes = detectThemes(p.fen, p.moves, tc);
 
     DifficultyFeatures df;
-    df.solveDepth = first.solveDepth;
+    df.solveDepth = endedInMate ? std::max(first.solveDepth, 2 * solverMoves - 1) : first.solveDepth;
     df.solverMoves = solverMoves;
     df.legalMoves = first.legalMoves;
     df.pieceCount = startOfSolving.pieceCount();
@@ -291,6 +291,181 @@ std::optional<Puzzle> PuzzleGenerator::build(const std::string& fenBeforeBlunder
     Mv blunder = pos.parseUci(blunderUci);
     if (blunder.isNull()) return std::nullopt;
     return buildFrom(pos, blunder, equality, false);
+}
+
+std::optional<Puzzle> PuzzleGenerator::buildMate(const std::string& fenBeforeBlunder, const std::string& blunderUci, int mateMoves) {
+    Position pos;
+    if (!pos.setFen(fenBeforeBlunder)) return std::nullopt;
+    Mv blunder = pos.parseUci(blunderUci);
+    if (blunder.isNull()) return std::nullopt;
+    return buildFrom(pos, blunder, false, false, 2 * mateMoves + 1);
+}
+
+int PuzzleGenerator::estimateMateRating(int mateMoves) {
+    DifficultyFeatures f;
+    f.solveDepth = 2 * mateMoves - 1;
+    f.solverMoves = mateMoves;
+    f.legalMoves = 28;
+    f.pieceCount = 9;
+    f.gapCp = 1000;
+    f.mate = true;
+    f.firstCheck = mateMoves <= 2;
+    f.themes = themeBit(Theme::Mate);
+    return estimateRating(f);
+}
+
+bool PuzzleGenerator::randomTacticalPosition(std::string& fenOut) {
+    for (int attempt = 0; attempt < 12; attempt++) {
+        std::string fen;
+        if (!randomTacticalPositionRaw(fen)) continue;
+        Position probe;
+        if (!probe.setFen(fen)) continue;
+        fenOut = fen;
+        return true;
+    }
+    return false;
+}
+
+bool PuzzleGenerator::randomTacticalPositionRaw(std::string& fenOut) {
+    int board[64];
+    for (int& v : board) v = -1;
+    auto place = [&](int code, bool pawn) {
+        for (int tries = 0; tries < 60; tries++) {
+            int sq = static_cast<int>(rng_() % 64);
+            if (board[sq] != -1) continue;
+            if (pawn && (rankIdx(sq) == 0 || rankIdx(sq) == 7)) continue;
+            board[sq] = code;
+            return true;
+        }
+        return false;
+    };
+    auto pick = [&](int side, int minPieces, int maxPieces, int maxPawns, bool allowQueen) {
+        int pieces = minPieces + static_cast<int>(rng_() % static_cast<uint64_t>(maxPieces - minPieces + 1));
+        int queens = 0, rooks = 0, bishops = 0, knights = 0;
+        for (int i = 0; i < pieces; i++) {
+            int roll = static_cast<int>(rng_() % 100);
+            int kind;
+            if (roll < 14 && allowQueen && queens < 1) { kind = QUEEN_K; queens++; }
+            else if (roll < 48 && rooks < 2) { kind = ROOK_K; rooks++; }
+            else if (roll < 74 && bishops < 2) { kind = BISHOP_K; bishops++; }
+            else if (knights < 2) { kind = KNIGHT_K; knights++; }
+            else if (rooks < 2) { kind = ROOK_K; rooks++; }
+            else continue;
+            if (!place(pieceCode(side, kind), false)) return false;
+        }
+        int pawns = static_cast<int>(rng_() % static_cast<uint64_t>(maxPawns + 1));
+        for (int i = 0; i < pawns; i++) if (!place(pieceCode(side, PAWN_K), true)) return false;
+        return true;
+    };
+
+    const int attacker = static_cast<int>(rng_() % 2);
+    const int defender = attacker ^ 1;
+    if (!place(pieceCode(attacker, KING_K), false) || !place(pieceCode(defender, KING_K), false)) return false;
+    if (!pick(attacker, 1, 4, 2, true)) return false;
+    if (!pick(defender, 0, 3, 3, false)) return false;
+
+    static const char* map = "PNBRQKpnbrqk";
+    std::string fen;
+    for (int rank = 7; rank >= 0; rank--) {
+        int empty = 0;
+        for (int file = 0; file < 8; file++) {
+            int v = board[makeSq(file, rank)];
+            if (v < 0) { empty++; continue; }
+            if (empty) { fen += static_cast<char>('0' + empty); empty = 0; }
+            fen += map[v];
+        }
+        if (empty) fen += static_cast<char>('0' + empty);
+        if (rank) fen += '/';
+    }
+    fen += attacker == WHITE_SIDE ? " w - - 0 1" : " b - - 0 1";
+    fenOut = fen;
+    return true;
+}
+
+bool PuzzleGenerator::retroMove(const Position& p, std::mt19937_64& rng, std::string& fenBefore, std::string& moveUci) {
+    const int defender = p.side() ^ 1;
+    const std::string target = p.fen().substr(0, p.fen().find(' '));
+    std::vector<int> pieces;
+    for (int sq = 0; sq < 64; sq++) {
+        int code = p.pieceOn(sq);
+        if (code != NO_PIECE_CODE && sideOfCode(code) == defender) pieces.push_back(sq);
+    }
+    std::vector<int> empties;
+    for (int sq = 0; sq < 64; sq++) if (p.pieceOn(sq) == NO_PIECE_CODE) empties.push_back(sq);
+    std::shuffle(pieces.begin(), pieces.end(), rng);
+    std::shuffle(empties.begin(), empties.end(), rng);
+
+    static const char* map = "PNBRQKpnbrqk";
+    for (int t : pieces) {
+        for (int s : empties) {
+            int code = p.pieceOn(t);
+            if (kindOfCode(code) == PAWN_K && (rankIdx(s) == 0 || rankIdx(s) == 7)) continue;
+            std::string fen;
+            for (int rank = 7; rank >= 0; rank--) {
+                int empty = 0;
+                for (int file = 0; file < 8; file++) {
+                    int sq = makeSq(file, rank);
+                    int v = sq == s ? code : (sq == t ? NO_PIECE_CODE : p.pieceOn(sq));
+                    if (v == NO_PIECE_CODE) { empty++; continue; }
+                    if (empty) { fen += static_cast<char>('0' + empty); empty = 0; }
+                    fen += map[v];
+                }
+                if (empty) fen += static_cast<char>('0' + empty);
+                if (rank) fen += '/';
+            }
+            fen += defender == WHITE_SIDE ? " w - - 0 1" : " b - - 0 1";
+            Position q;
+            if (!q.setFen(fen)) continue;
+            Mv m = q.findMove(s, t, NO_KIND);
+            if (m.isNull() || m.isCapture() || m.isPromotion()) continue;
+            std::string uci = q.toUci(m);
+            q.makeMove(m);
+            if (q.fen().substr(0, q.fen().find(' ')) != target) continue;
+            fenBefore = fen;
+            moveUci = uci;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool PuzzleGenerator::collect(std::optional<Puzzle>&& puzzle, int& acceptedHere) {
+    if (!puzzle) return false;
+    if (known_ && known_(puzzle->id)) return false;
+    if (ratingFilter_ && !ratingFilter_(static_cast<int>(puzzle->rating.rating))) return false;
+    stats_.accepted++;
+    acceptedHere++;
+    pending_.push_back(std::move(*puzzle));
+    notifyProgress();
+    return true;
+}
+
+void PuzzleGenerator::syntheticRound(const CancelFn& cancelled) {
+    int acceptedHere = 0;
+    for (int i = 0; i < cfg_.syntheticSamples && !cancelled(); i++) {
+        std::string fen;
+        if (!randomTacticalPosition(fen)) continue;
+        Position pos;
+        if (!pos.setFen(fen) || !pos.hasLegalMove() || pos.isCheckmate()) continue;
+        stats_.positions++;
+        if (stats_.positions % 25 == 0) notifyProgress();
+
+        int k = 0;
+        for (int m = 1; m <= cfg_.syntheticMaxMoves; m++) {
+            if (canForceMate(pos, 2 * m - 1)) { k = m; break; }
+        }
+        if (k < 2) continue;
+        stats_.candidates++;
+        if (ratingFilter_ && !ratingFilter_(estimateMateRating(k))) continue;
+
+        std::string before, blunder;
+        if (!retroMove(pos, rng_, before, blunder)) continue;
+        std::optional<Puzzle> puzzle = buildMate(before, blunder, k);
+        if (cancelled()) return;
+        collect(std::move(puzzle), acceptedHere);
+    }
+    stats_.games++;
+    notifyProgress();
 }
 
 void PuzzleGenerator::playAndScan(const CancelFn& cancelled) {
@@ -370,6 +545,21 @@ void PuzzleGenerator::playAndScan(const CancelFn& cancelled) {
         const int idx = i;
         Position& p = after[idx - 1];
         if (!p.hasLegalMove() || p.isDrawByRule()) break;
+        if (cfg_.mateHunt && acceptedHere < cfg_.maxPerGame && idx - lastAcceptedAt >= cfg_.minGapPlies) {
+            int k = 0;
+            for (int m = 1; m <= cfg_.mateHuntMaxMoves; m++) {
+                if (canForceMate(p, 2 * m - 1)) { k = m; break; }
+            }
+            if (k >= 2 && (!ratingFilter_ || ratingFilter_(estimateMateRating(k)))) {
+                stats_.candidates++;
+                std::optional<Puzzle> mated = buildFrom(before[idx - 1], played[idx - 1], false, false, 2 * k + 1);
+                if (cancelled && cancelled()) return;
+                if (collect(std::move(mated), acceptedHere)) {
+                    lastAcceptedAt = idx;
+                    continue;
+                }
+            }
+        }
         int s = scoreOf(idx);
         int prev = scoreOf(idx - 1);
         int swing = prev + s;
@@ -430,7 +620,8 @@ std::optional<Puzzle> PuzzleGenerator::next(const CancelFn& cancelFn) {
             return p;
         }
         if (cancelled()) return std::nullopt;
-        playAndScan(cancelFn);
+        if (static_cast<int>(rng_() % 100) < cfg_.syntheticShare) syntheticRound([this]() { return cancelled(); });
+        else playAndScan(cancelFn);
     }
 }
 
