@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "uci_engine.hpp"
+#include "logger.hpp"
 #include <sstream>
 #include <algorithm>
 #include <chrono>
@@ -91,11 +92,13 @@ bool UciEngine::connect(int handshakeTimeoutMs) {
     if (!proc_.start(info_.path)) {
         status_ = EngineSessionStatus::Error;
         lastError_ = "Couldn't launch '" + info_.path + "': " + proc_.lastError();
+        LOG_WARN("uci", info_.id << ": " << lastError_);
         return false;
     }
     if (!sendLine("uci")) {
         status_ = EngineSessionStatus::Error;
         lastError_ = "Engine process exited immediately after launch.";
+        LOG_WARN("uci", info_.id << ": " << lastError_);
         return false;
     }
 
@@ -106,14 +109,16 @@ bool UciEngine::connect(int handshakeTimeoutMs) {
         if (remaining <= 0) {
             status_ = EngineSessionStatus::Error;
             lastError_ = "Engine did not send 'uciok' in time (handshake timed out).";
+            LOG_WARN("uci", info_.id << ": " << lastError_);
             proc_.terminate();
             return false;
         }
-        auto line = proc_.readLine(remaining);
+        auto line = recvLine(remaining);
         if (!line) {
             if (proc_.hasExited()) {
                 status_ = EngineSessionStatus::Error;
                 lastError_ = "Engine process exited during the 'uci' handshake.";
+                LOG_WARN("uci", info_.id << ": " << lastError_);
                 return false;
             }
             continue;
@@ -131,13 +136,59 @@ bool UciEngine::connect(int handshakeTimeoutMs) {
 
     info_.queried = true;
     status_ = EngineSessionStatus::Ready;
+    LOG_INFO("uci", info_.id << ": handshake done, " << info_.options.size() << " options, name='" << info_.displayName << "'");
     return true;
 }
 
+namespace {
+    log::Level txLevel(const std::string& line) {
+        std::string word = line.substr(0, line.find(' '));
+        if (word == "go" || word == "stop" || word == "quit" || word == "uci") return log::Level::Info;
+        if (word == "position" || word == "setoption" || word == "isready" || word == "ucinewgame") return log::Level::Debug;
+        return log::Level::Trace;
+    }
+}
+
+std::optional<std::string> UciEngine::recvLine(int timeoutMs) {
+    std::optional<std::string> line = proc_.readLine(timeoutMs);
+    if (!line) return line;
+    const std::string& l = *line;
+    log::Logger& logger = log::Logger::instance();
+    if (!logger.enabled(log::Level::Debug)) {
+        if (l.rfind("bestmove", 0) == 0) LOG_INFO("uci", info_.id << " < " << l);
+        return line;
+    }
+    std::string word = l.substr(0, l.find(' '));
+    if (word == "bestmove") {
+        if (suppressedInfo_ > 0 && logger.enabled(log::Level::Trace)) {
+            LOG_TRACE("uci", info_.id << " < (" << suppressedInfo_ << " info lines skipped)");
+        }
+        suppressedInfo_ = 0;
+        LOG_INFO("uci", info_.id << " < " << l);
+    } else if (word == "info") {
+        if (!logger.enabled(log::Level::Trace)) return line;
+        auto now = std::chrono::steady_clock::now();
+        if (now - lastInfoLogAt_ < std::chrono::milliseconds(250)) { suppressedInfo_++; return line; }
+        lastInfoLogAt_ = now;
+        if (suppressedInfo_ > 0) {
+            LOG_TRACE("uci", info_.id << " < (" << suppressedInfo_ << " info lines skipped)");
+            suppressedInfo_ = 0;
+        }
+        LOG_TRACE("uci", info_.id << " < " << l);
+    } else if (word == "id" || word == "option") {
+        LOG_TRACE("uci", info_.id << " < " << l);
+    } else {
+        LOG_DEBUG("uci", info_.id << " < " << l);
+    }
+    return line;
+}
+
 bool UciEngine::sendLine(const std::string& line) {
+    CHESS_LOG(txLevel(line), "uci", info_.id << " > " << line);
     if (!proc_.writeLine(line)) {
         status_ = EngineSessionStatus::Disconnected;
         lastError_ = "Lost connection to the engine (broken pipe).";
+        LOG_WARN("uci", info_.id << ": " << lastError_);
         return false;
     }
     return true;
@@ -180,19 +231,21 @@ bool UciEngine::syncReady(int timeoutMs) {
         if (remaining <= 0) {
             status_ = EngineSessionStatus::Error;
             lastError_ = "Engine did not answer 'isready' in time.";
+            LOG_WARN("uci", info_.id << ": " << lastError_);
             return false;
         }
-        auto line = proc_.readLine(remaining);
+        auto line = recvLine(remaining);
         if (!line) {
             if (proc_.hasExited()) {
                 status_ = EngineSessionStatus::Disconnected;
                 lastError_ = "Engine exited while syncing.";
+                LOG_WARN("uci", info_.id << ": " << lastError_);
                 return false;
             }
             continue;
         }
         if (*line == "readyok") { needsSync_ = false; return true; }
-        if (line->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) staleBestmoves_--;
+        if (line->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) { staleBestmoves_--; LOG_INFO("uci", info_.id << ": discarded a stale bestmove (" << staleBestmoves_ << " still expected)"); }
     }
 }
 
@@ -293,12 +346,13 @@ void UciEngine::startSearch(const SearchLimits& limits) {
 std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
     if (status_ != EngineSessionStatus::Searching) return std::nullopt;
     for (;;) {
-        auto line = proc_.readLine(timeoutMs);
+        auto line = recvLine(timeoutMs);
         if (!line) {
             if (proc_.hasExited()) {
                 closeSearchTimer();
                 status_ = EngineSessionStatus::Disconnected;
                 lastError_ = "Engine exited mid-search.";
+                LOG_WARN("uci", info_.id << ": " << lastError_);
                 return EngineResult{};
             }
             return std::nullopt;
@@ -309,7 +363,7 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
             continue;
         }
         if (line->rfind("bestmove", 0) == 0) {
-            if (staleBestmoves_ > 0) { staleBestmoves_--; timeoutMs = 0; continue; }
+            if (staleBestmoves_ > 0) { { staleBestmoves_--; LOG_INFO("uci", info_.id << ": discarded a stale bestmove (" << staleBestmoves_ << " still expected)"); } timeoutMs = 0; continue; }
             EngineResult result;
             std::vector<std::string> words = splitWords(*line);
             if (words.size() >= 2) result.bestMoveUci = words[1];
@@ -339,6 +393,7 @@ void UciEngine::abandonSearch() {
     closeSearchTimer();
     if (status_ == EngineSessionStatus::Searching) {
         staleBestmoves_++;
+        LOG_INFO("uci", info_.id << ": search abandoned, " << staleBestmoves_ << " stale bestmove(s) will be discarded");
         status_ = EngineSessionStatus::Ready;
     }
 }
@@ -388,6 +443,7 @@ EngineResult UciEngine::search(const SearchLimits& requested) {
         } else if (stopped && now >= giveUpAt) {
             abandonSearch();
             lastError_ = "Engine did not answer 'stop' in time.";
+            LOG_WARN("uci", info_.id << ": " << lastError_);
             return EngineResult{};
         }
     }
@@ -397,9 +453,9 @@ std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, i
     std::vector<std::string> collected;
     if (!sendLine(line)) return collected;
     for (;;) {
-        auto reply = proc_.readLine(windowMs);
+        auto reply = recvLine(windowMs);
         if (!reply) break;
-        if (reply->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) staleBestmoves_--;
+        if (reply->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) { staleBestmoves_--; LOG_INFO("uci", info_.id << ": discarded a stale bestmove (" << staleBestmoves_ << " still expected)"); }
         collected.push_back(*reply);
     }
     return collected;
@@ -408,6 +464,7 @@ std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, i
 void UciEngine::quit() {
     if (status_ == EngineSessionStatus::Disconnected || status_ == EngineSessionStatus::NotStarted) return;
     closeSearchTimer();
+    LOG_INFO("uci", info_.id << ": quitting");
     sendLine("quit");
     proc_.terminate();
     status_ = EngineSessionStatus::Disconnected;
@@ -419,6 +476,7 @@ bool UciEngine::alive() {
         closeSearchTimer();
         status_ = EngineSessionStatus::Disconnected;
         lastError_ = "Engine process is no longer running.";
+        LOG_WARN("uci", info_.id << ": " << lastError_);
         return false;
     }
     return true;

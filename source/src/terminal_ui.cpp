@@ -25,6 +25,10 @@
 #include "device_info.hpp"
 #include "number_format.hpp"
 #include "time_control.hpp"
+#include "debug_panel.hpp"
+#include <cstdlib>
+#include <sys/ioctl.h>
+#include <unistd.h>
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -188,8 +192,73 @@ namespace {
         return items;
     }
 
+    int terminalColumns() {
+        struct winsize ws {};
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_col > 0) return ws.ws_col;
+        if (const char* env = std::getenv("COLUMNS")) {
+            int v = std::atoi(env);
+            if (v > 0) return v;
+        }
+        return 0;
+    }
+
+    int terminalRows() {
+        struct winsize ws {};
+        if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) == 0 && ws.ws_row > 0) return ws.ws_row;
+        return 0;
+    }
+
+    size_t visibleWidth(const std::string& text) {
+        size_t width = 0;
+        for (size_t i = 0; i < text.size(); i++) {
+            unsigned char c = static_cast<unsigned char>(text[i]);
+            if (c == 0x1B && i + 1 < text.size() && text[i + 1] == '[') {
+                i += 2;
+                while (i < text.size() && !(text[i] >= '@' && text[i] <= '~')) i++;
+                continue;
+            }
+            if ((c & 0xC0) != 0x80) width++;
+        }
+        return width;
+    }
+
+    struct DebugLayout {
+        std::vector<std::string> beside;
+        std::vector<std::string> below;
+        size_t column = 0;
+    };
+
+    constexpr size_t kBoardColumns = 31;
+    constexpr size_t kBoardRows = 8;
+
+    DebugLayout layoutDebug(const AppContext& ctx, const Board& board, const std::vector<std::string>& sideLines) {
+        DebugLayout layout;
+        if (!ctx.debug.panel) return layout;
+        int cols = terminalColumns();
+        debug::PanelContent content = debug::buildPanel(ctx, board, cols, terminalRows());
+        size_t panelWidth = 18;
+        for (size_t i = 0; i < sideLines.size() && i < kBoardRows; i++) panelWidth = std::max(panelWidth, visibleWidth(sideLines[i]));
+        bool fits = cols > 0 && static_cast<size_t>(cols) >= kBoardColumns + panelWidth + 2 + debug::kSideWidth;
+        size_t sideCount = content.side.size();
+        if (fits) {
+            layout.column = panelWidth + 2;
+            for (size_t i = 0; i < sideCount && i < kBoardRows; i++) layout.beside.push_back(debug::clipToColumns(content.side[i], debug::kSideWidth));
+            for (size_t i = kBoardRows; i < sideCount; i++) layout.below.push_back(content.side[i]);
+        } else {
+            layout.below = content.side;
+        }
+        for (const std::string& line : content.wide) layout.below.push_back(line);
+        return layout;
+    }
+
+    void appendDebugBelow(std::ostringstream& out, const DebugLayout& layout) {
+        if (layout.below.empty() && layout.beside.empty()) return;
+        for (const std::string& line : layout.below) out << " " << DIM << line << RESET << "\n";
+        out << "\n";
+    }
+
     void drawBoardGrid(const AppContext& ctx, const Board& board, const BoardHighlights& hl, std::ostringstream& out,
-                        const std::vector<std::string>& sideLines) {
+                        const std::vector<std::string>& sideLines, const DebugLayout* dbg = nullptr) {
         const Theme& theme = ctx.settings.theme;
         bool showCoords = theme.showCoordinates;
         for (int i = 0; i < 8; i++) {
@@ -230,7 +299,15 @@ namespace {
                 out << RESET;
             }
             out << "    ";
-            if (static_cast<size_t>(i) < sideLines.size()) out << sideLines[i];
+            size_t usedWidth = 0;
+            if (static_cast<size_t>(i) < sideLines.size()) {
+                out << sideLines[i];
+                usedWidth = visibleWidth(sideLines[i]);
+            }
+            if (dbg && static_cast<size_t>(i) < dbg->beside.size()) {
+                out << std::string(dbg->column > usedWidth ? dbg->column - usedWidth : 1, ' ')
+                    << DIM << dbg->beside[i] << RESET;
+            }
             out << "\n";
         }
         if (showCoords) {
@@ -639,8 +716,9 @@ namespace {
             addBlock(ctx.gameEngineBlack, "Black", true);
         }
 
+        DebugLayout dbg = layoutDebug(ctx, board, panel);
         if (showClock) out << clockLine(ctx, opposite(bottomSide)) << "\n\n";
-        drawBoardGrid(ctx, board, hl, out, panel);
+        drawBoardGrid(ctx, board, hl, out, panel, &dbg);
         if (showClock) out << clockLine(ctx, bottomSide) << "\n\n";
 
         if (!infoBlocks.empty()) {
@@ -660,6 +738,7 @@ namespace {
             out << "\n";
         }
 
+        appendDebugBelow(out, dbg);
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
     }
 
@@ -684,7 +763,9 @@ namespace {
         }
 
         std::vector<std::string> blank;
-        drawBoardGrid(ctx, board, hl, out, blank);
+        DebugLayout dbg = layoutDebug(ctx, board, blank);
+        drawBoardGrid(ctx, board, hl, out, blank, &dbg);
+        appendDebugBelow(out, dbg);
 
         auto rowLine = [&](int row, const std::vector<std::string>& cells) {
             out << " ";
@@ -728,7 +809,9 @@ namespace {
             panel.push_back("");
             for (const auto& line : ctx.analysisInfoLines) panel.push_back(line);
         }
-        drawBoardGrid(ctx, board, hl, out, panel);
+        DebugLayout dbg = layoutDebug(ctx, board, panel);
+        drawBoardGrid(ctx, board, hl, out, panel, &dbg);
+        appendDebugBelow(out, dbg);
         if (!ctx.statusMessage.empty()) out << " " << ctx.statusMessage << "\n";
     }
 
@@ -766,7 +849,9 @@ namespace {
             bool selected = ctx.puzzle.actionFocused && ctx.puzzle.actionList.index == static_cast<int>(i);
             panel.push_back(panelItem(labels[i], ctx.puzzle.actionFocused, selected));
         }
-        drawBoardGrid(ctx, board, hl, out, panel);
+        DebugLayout dbg = layoutDebug(ctx, board, panel);
+        drawBoardGrid(ctx, board, hl, out, panel, &dbg);
+        appendDebugBelow(out, dbg);
         if (ctx.puzzle.session.active() && ctx.puzzle.priorStatus != puzzle::PriorResult::None) {
             bool solvedBefore = ctx.puzzle.priorStatus == puzzle::PriorResult::Solved;
             out << " " << (solvedBefore ? FG_GREEN : FG_RED) << BOLD << (solvedBefore ? "Solved" : "Failed") << RESET << "\n";
@@ -874,6 +959,12 @@ void renderFrame(const AppContext& ctx, const Board& board, const BoardHighlight
         renderAnalysisScreen(ctx, board, hl, out);
     }
 
+    bool boardScreen = !ctx.confirm.active() && !ctx.settingsOpen
+                       && (ctx.state == AppState::InGame || ctx.state == AppState::InEditor
+                           || ctx.state == AppState::InAnalysis || ctx.state == AppState::InPuzzle);
+    if (ctx.debug.panel && !boardScreen && !ctx.confirm.active()) {
+        out << "\n " << DIM << debug::footerLine(ctx, terminalColumns()) << RESET << "\n";
+    }
     if (ctx.promotion.active && !ctx.confirm.active()) renderPromotionPicker(ctx, out);
     if (!ctx.confirm.active()) renderChatPromptSuffix(ctx, out);
     std::string frame = out.str();

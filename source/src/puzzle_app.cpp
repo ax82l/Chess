@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "puzzle_app.hpp"
+#include "logger.hpp"
 #include <algorithm>
 #include <sstream>
 
@@ -87,15 +88,24 @@ void loadPuzzleData(PuzzleApp& app, const std::string& exeDir) {
         if (app.bank.loadFile(exeDir + rel, false)) break;
     }
     if (!app.bankPath.empty()) app.bank.loadFile(app.bankPath, true);
-    if (!app.profilePath.empty()) loadProfile(app.profile, app.profilePath);
+    bool profileLoaded = !app.profilePath.empty() && loadProfile(app.profile, app.profilePath);
+    LOG_INFO("puzzle", "data loaded: " << app.bank.size() << " puzzles in the bank, profile "
+                       << (profileLoaded ? "loaded" : "not found (defaults)") << ", rating " << static_cast<int>(app.profile.rating.rating + 0.5));
 }
 
 void savePuzzleData(PuzzleApp& app) {
-    if (!app.profilePath.empty()) saveProfile(app.profile, app.profilePath);
+    bool profileOk = true;
+    bool bankOk = true;
+    bool bankWritten = false;
+    if (!app.profilePath.empty()) profileOk = saveProfile(app.profile, app.profilePath);
     if (!app.bankPath.empty() && app.bankDirty) {
-        app.bank.saveFile(app.bankPath);
+        bankOk = app.bank.saveFile(app.bankPath);
+        bankWritten = true;
         app.bankDirty = false;
     }
+    if (!profileOk) LOG_ERROR("puzzle", "saving the profile failed");
+    if (!bankOk) LOG_ERROR("puzzle", "saving the bank failed");
+    LOG_DEBUG("puzzle", "saved profile" << (bankWritten ? " and bank (" : "") << (bankWritten ? std::to_string(app.bank.size()) + " puzzles)" : ""));
     app.lastBankSave = PuzzleApp::Clock::now();
 }
 
@@ -126,6 +136,7 @@ bool startNextPuzzle(PuzzleApp& app, PuzzleApp::Clock::time_point now) {
 
 void widenWantedRange(PuzzleApp& app) {
     app.widened = true;
+    LOG_INFO("puzzle", "nothing found for " << app.worker.runningSeconds() << " s, wanted range widened");
     app.worker.setWantedBuckets(app.bank.wantedBuckets());
 }
 
@@ -134,12 +145,19 @@ void refreshWorker(PuzzleApp& app) {
     uint64_t mask = app.awaitingPuzzle ? app.bank.wantedBuckets() : desiredMask(app);
     bool needed = wanted && mask != 0 && (app.awaitingPuzzle || bankThinNearPlayer(app));
     if (!needed) {
-        if (app.worker.running()) app.worker.stop();
+        if (app.worker.running()) {
+            LOG_INFO("puzzle", "generator stopping (produced " << app.worker.produced() << ", games " << app.worker.gamesPlayed() << ")");
+            app.worker.stop();
+        }
         app.widened = false;
         return;
     }
     if (!app.worker.running()) app.widened = false;
     if (app.widened) mask = app.bank.wantedBuckets();
+    if (!app.worker.running()) {
+        LOG_INFO("puzzle", "generator starting (" << (app.awaitingPuzzle ? "on demand" : "background") << ", wanted buckets 0x"
+                           << std::hex << mask << std::dec << (app.widened ? ", widened" : "") << ")");
+    }
     app.worker.start(app.rng(), app.bank.ids(), mask);
     app.worker.setWantedBuckets(mask);
 }
@@ -154,6 +172,8 @@ void pumpPuzzles(PuzzleApp& app, PuzzleApp::Clock::time_point now, bool inPuzzle
             Puzzle* stored = app.bank.findMutable(app.session.puzzle().id);
             if (stored && app.priorStatus == PriorResult::None) {
                 app.lastResult = applyAttempt(app.profile, *stored, *outcome, app.session.elapsedSeconds(now));
+                LOG_INFO("puzzle", "attempt finished: puzzle " << stored->id << ", player rating " << static_cast<int>(app.profile.rating.rating + 0.5)
+                                   << ", puzzle rating " << static_cast<int>(stored->rating.rating + 0.5));
                 app.priorStatus = app.profile.priorOf(stored->id);
                 app.bankDirty = true;
                 savePuzzleData(app);
@@ -165,7 +185,9 @@ void pumpPuzzles(PuzzleApp& app, PuzzleApp::Clock::time_point now, bool inPuzzle
 
     std::vector<Puzzle> fresh = app.worker.drain();
     for (const Puzzle& p : fresh) {
-        if (app.bank.add(p, true)) app.bankDirty = true;
+        bool added = app.bank.add(p, true);
+        if (added) app.bankDirty = true;
+        LOG_DEBUG("puzzle", "generated " << p.id << " rated " << static_cast<int>(p.rating.rating + 0.5) << (added ? "" : " (bank full for that bucket)"));
     }
     if (!fresh.empty() && app.worker.running()) {
         app.worker.setWantedBuckets(app.awaitingPuzzle || app.widened ? app.bank.wantedBuckets() : desiredMask(app));

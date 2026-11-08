@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "durable_file.hpp"
+#include "logger.hpp"
 #include <cstdio>
 #include <fcntl.h>
 #include <unistd.h>
@@ -27,19 +28,23 @@ namespace chess {
 bool commitTempFile(const std::string& tempPath, const std::string& finalPath) {
     int fd = open(tempPath.c_str(), O_RDONLY);
     if (fd < 0) {
+        LOG_ERROR("file", "commit failed: cannot reopen " << tempPath);
         std::remove(tempPath.c_str());
         return false;
     }
     bool synced = (fsync(fd) == 0);
     close(fd);
     if (!synced) {
+        LOG_ERROR("file", "commit failed: fsync of " << tempPath << " failed");
         std::remove(tempPath.c_str());
         return false;
     }
     if (std::rename(tempPath.c_str(), finalPath.c_str()) != 0) {
+        LOG_ERROR("file", "commit failed: rename to " << finalPath << " failed");
         std::remove(tempPath.c_str());
         return false;
     }
+    LOG_DEBUG("file", "committed " << finalPath);
     return true;
 }
 

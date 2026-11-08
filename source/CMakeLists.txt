@@ -1,4 +1,20 @@
 # CMakeLists.txt
+# Chess — Terminal Chess Platform
+# Copyright (C) 2026 ax82l
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 cmake_minimum_required(VERSION 3.16)
 project(chess_tui CXX)
 
@@ -59,6 +75,8 @@ add_library(chess_core STATIC
     src/ui_prompts.cpp
     src/device_info.cpp
     src/time_control.cpp
+    src/logger.cpp
+    src/debug_panel.cpp
 )
 target_include_directories(chess_core PUBLIC include)
 target_link_libraries(chess_core PUBLIC Threads::Threads)
@@ -78,7 +96,7 @@ if(CHESS_BUILD_TESTS)
          DESTINATION ${CMAKE_CURRENT_BINARY_DIR}/tests
          FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
-    foreach(test_name test_board test_clock test_engine test_game test_bitboard test_puzzle)
+    foreach(test_name test_board test_clock test_engine test_game test_bitboard test_puzzle test_log)
         add_executable(${test_name} tests/${test_name}.cpp)
         target_include_directories(${test_name} PRIVATE tests)
         target_link_libraries(${test_name} PRIVATE chess_core)
@@ -86,7 +104,7 @@ if(CHESS_BUILD_TESTS)
         set_tests_properties(${test_name} PROPERTIES TIMEOUT 180)
     endforeach()
 
-    foreach(test_name test_engine test_game)
+    foreach(test_name test_engine test_game test_log)
         target_compile_definitions(${test_name} PRIVATE FAKE_ENGINE_PATH="${CMAKE_CURRENT_BINARY_DIR}/tests/fake_engine.sh")
     endforeach()
 endif()

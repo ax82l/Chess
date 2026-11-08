@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "command.hpp"
+#include "logger.hpp"
 #include <iomanip>
 #include "color_theme.hpp"
 #include "notation.hpp"
@@ -103,6 +104,23 @@ namespace {
     }
 }
 
+namespace {
+
+void persistDebugSettings(const AppContext& ctx) {
+    DebugSettings debug;
+    debug.panel = ctx.debug.panel;
+    debug.level = log::Logger::instance().level();
+    saveDebugSettings(debug);
+}
+
+std::string logTargetText() {
+    log::Logger& logger = log::Logger::instance();
+    if (!logger.fileOpen()) return "memory only";
+    return logger.scrub(logger.filePath());
+}
+
+}
+
 CommandRouter::CommandRouter() {
 
     registerCommand({
@@ -134,6 +152,7 @@ CommandRouter::CommandRouter() {
             ctx.currentGameMode = GameMode::PvP;
             ctx.state = AppState::InGame;
             ctx.clock.configure(ctx.timeControl, ctx.board.sideToMove(), std::chrono::steady_clock::now());
+            LOG_INFO("game", "new game from editor position: " << ctx.gameStartFen);
             refreshGameResult(ctx);
             return {true, std::string("New game started. ") + (ctx.board.sideToMove() == Color::WHITE ? "White" : "Black") + " to move."};
         }
@@ -157,6 +176,7 @@ CommandRouter::CommandRouter() {
             }
             ctx.result = (resigning == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
             ctx.resultReason = "resignation";
+            LOG_INFO("game", (resigning == Color::WHITE ? "white" : "black") << " resigned");
             std::string winner = (resigning == Color::WHITE) ? "Black" : "White";
             return {true, winner + " wins by resignation."};
         }
@@ -528,6 +548,85 @@ CommandRouter::CommandRouter() {
             ctx.analysisMenuFocused = false;
             ctx.state = AppState::InAnalysis;
             return {true, "Entered Analysis."};
+        }
+    });
+
+    registerCommand({
+        "debug", {},
+        "/debug [on|off]",
+        "Developer mode: shows a technical side panel and writes the debug log. No argument toggles it.",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            log::Logger& logger = log::Logger::instance();
+            bool turnOn = !ctx.debug.panel;
+            if (!args.empty()) {
+                std::string word = toLower(args[0]);
+                if (word == "on") turnOn = true;
+                else if (word == "off") turnOn = false;
+                else return {false, "Usage: /debug [on|off]"};
+            }
+            if (turnOn) {
+                ctx.debug.panel = true;
+                log::Level level = logger.level() == log::Level::Off ? log::Level::Info : logger.level();
+                bool fileOk = logger.configure(level, logger.preferredPath());
+                LOG_INFO("debug", "developer mode on, log level " << log::levelName(logger.level()));
+                persistDebugSettings(ctx);
+                return {true, std::string("Debug on. Log level ") + log::levelName(logger.level()) + ", "
+                              + (fileOk ? "file: " + logTargetText() : std::string("the log file couldn't be opened (memory only)")) + "."};
+            }
+            LOG_INFO("debug", "developer mode off");
+            ctx.debug.panel = false;
+            logger.configure(log::Level::Off, "");
+            persistDebugSettings(ctx);
+            return {true, "Debug off. Logging stopped."};
+        }
+    });
+
+    registerCommand({
+        "loglevel", {"ll"},
+        "/loglevel [off|error|warn|info|debug|trace]",
+        "Show or set how much is written to the debug log. TRACE also records every engine line.",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            log::Logger& logger = log::Logger::instance();
+            if (args.empty()) {
+                return {true, std::string("Log level: ") + log::levelName(logger.level()) + " (" + logTargetText() + ")."};
+            }
+            auto level = log::parseLevel(args[0]);
+            if (!level) return {false, "Unknown level. Use off, error, warn, info, debug or trace."};
+            bool fileOk = logger.configure(*level, logger.preferredPath());
+            if (*level != log::Level::Off) LOG_INFO("debug", "log level set to " << log::levelName(*level));
+            persistDebugSettings(ctx);
+            if (*level == log::Level::Off) return {true, "Logging is off."};
+            return {true, std::string("Log level ") + log::levelName(*level) + ", "
+                          + (fileOk ? "file: " + logTargetText() : std::string("the log file couldn't be opened (memory only)")) + "."};
+        }
+    });
+
+    registerCommand({
+        "log", {},
+        "/log [lines|clear|path]",
+        "Debug log: set how many log lines the debug panel shows (1-30), clear the in-memory lines, or show the file path.",
+        true, {},
+        [](AppContext& ctx, const std::vector<std::string>& args) -> CommandOutcome {
+            log::Logger& logger = log::Logger::instance();
+            if (args.empty() || args[0] == "path") {
+                std::ostringstream msg;
+                msg << "Log: level " << log::levelName(logger.level()) << ", " << logger.totalEntries() << " entries, " << logTargetText()
+                    << ". The panel shows the last " << ctx.debug.logLines << " lines (/log <1-30>).";
+                return {true, msg.str()};
+            }
+            if (args[0] == "clear") {
+                logger.clearMemory();
+                return {true, "Cleared the log lines held in memory (the file is untouched)."};
+            }
+            int lines = 0;
+            try { lines = std::stoi(args[0]); } catch (...) { return {false, "Usage: /log [lines|clear|path]"}; }
+            if (lines < DebugState::kMinLogLines || lines > DebugState::kMaxLogLines) return {false, "Choose between 1 and 30 lines."};
+            ctx.debug.logLines = lines;
+            ctx.debug.panel = true;
+            return {true, "The debug panel now shows " + std::to_string(lines) + " log line(s)."
+                          + (logger.level() == log::Level::Off ? " Logging is off - use /loglevel info." : "")};
         }
     });
 }

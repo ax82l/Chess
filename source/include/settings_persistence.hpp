@@ -19,6 +19,7 @@
   */
 #pragma once
 #include "app_state.hpp"
+#include "logger.hpp"
 #include "engine_types.hpp"
 #include <map>
 #include <vector>
@@ -34,6 +35,14 @@ bool loadSettings(Settings& settings);
 bool saveGameRules(const GameRules& rules);
 
 bool loadGameRules(GameRules& rules);
+
+struct DebugSettings {
+    bool panel = false;
+    log::Level level = log::Level::Off;
+};
+
+bool saveDebugSettings(const DebugSettings& debug);
+bool loadDebugSettings(DebugSettings& debug);
 
 std::map<std::string, std::string> loadEngineOptionValues(const std::string& engineId);
 bool saveEngineOptionValue(const std::string& engineId, const std::string& optionName, const std::string& value);

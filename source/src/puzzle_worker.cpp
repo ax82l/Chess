@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "puzzle_worker.hpp"
+#include "logger.hpp"
 #include "puzzle_bank.hpp"
 #include "puzzle_generator.hpp"
 #include <algorithm>
@@ -98,6 +99,7 @@ void PuzzleWorker::start(uint64_t seed, std::vector<std::string> knownIds, uint6
     for (int i = 0; i < threads; i++) slots_.push_back(std::make_unique<Slot>());
     threadCount_.store(threads);
     alive_.store(threads);
+    LOG_INFO("worker", "starting " << threads << " generator thread(s), " << knownIds.size() << " known puzzle ids");
     for (int i = 0; i < threads; i++) {
         uint64_t threadSeed = seed + 0x9E3779B97F4A7C15ULL * static_cast<uint64_t>(i + 1);
         threads_.emplace_back([this, i, threadSeed]() { run(static_cast<size_t>(i), threadSeed); });

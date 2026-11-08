@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "engine_slots.hpp"
+#include "logger.hpp"
 #include "engine_manager.hpp"
 #include "settings_persistence.hpp"
 #include "move_utils.hpp"
@@ -59,11 +60,14 @@ std::unique_ptr<UciEngine> connectEngineById(EngineManager& manager, const std::
     EngineInfo* found = manager.find(engineId);
     if (!found) { error = "The chosen engine is no longer available."; return nullptr; }
     auto engine = std::make_unique<UciEngine>(*found);
+    LOG_INFO("engine", "connecting to '" << engineId << "' (" << found->path << ")");
     if (!engine->connect()) {
         error = "Couldn't start '" + found->displayName + "': " + engine->lastError();
+        LOG_ERROR("engine", "connect failed for '" << engineId << "': " << engine->lastError());
         return nullptr;
     }
     for (const auto& [optName, value] : manager.optionValuesFor(engineId)) {
+        LOG_DEBUG("engine", engineId << ": option " << optName << " = " << value);
         engine->setOption(optName, value);
     }
     return engine;

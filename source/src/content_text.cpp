@@ -24,9 +24,9 @@ namespace chess::content {
 
 std::vector<std::string> loadLicenseLines(const std::string& exeDir) {
     std::vector<std::string> candidates = {
-        exeDir + "/license.txt",
-        exeDir + "/../license.txt",
-        exeDir + "/../../license.txt",
+        exeDir + "/LICENSE",
+        exeDir + "/../LICENSE",
+        exeDir + "/../../LICENSE",
     };
     for (const auto& path : candidates) {
         std::ifstream file(path);

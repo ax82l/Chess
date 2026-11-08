@@ -160,6 +160,11 @@ inline std::vector<std::string> helpLines() {
         "  /theme showcoordinates <true|false>",
         "  /s              Open Engine Settings from anywhere.",
         "  /a              Start/open Analysis.",
+        "  /debug [on|off] Developer mode: technical side panel",
+        "                  and the debug log (toggles without a value).",
+        "  /loglevel [lvl] off, error, warn, info, debug or trace.",
+        "  /log [n|clear|path]",
+        "                  Panel log lines (1-30), clear, or file path.",
         "  /exit           Close a panel, or leave the current",
         "                  mode (quits from the main menu).",
         "  /help           List commands available right now.",
@@ -236,7 +241,7 @@ inline std::vector<std::string> aboutLines() {
 
 inline std::vector<std::string> licenseFallbackLines() {
     return {
-        "Could not find license.txt next to the program.",
+        "Could not find the LICENSE file next to the program.",
         "",
         "This program is free software: you can redistribute it",
         "and/or modify it under the terms of the GNU General",

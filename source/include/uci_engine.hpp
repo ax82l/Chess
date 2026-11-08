@@ -107,6 +107,8 @@ private:
     EngineLiveInfo liveInfo_;
     std::vector<std::pair<std::string, std::string>> infoFields_;
     bool infoStale_ = false;
+    std::chrono::steady_clock::time_point lastInfoLogAt_{};
+    int suppressedInfo_ = 0;
 
     using SteadyPoint = std::chrono::steady_clock::time_point;
     bool searchStarted_ = false;
@@ -118,6 +120,7 @@ private:
     SteadyPoint engineReportedAt_{};
 
     bool sendLine(const std::string& line);
+    std::optional<std::string> recvLine(int timeoutMs);
     void parseInfoLine(const std::string& line);
     void closeSearchTimer();
     SteadyPoint searchClockEnd() const;

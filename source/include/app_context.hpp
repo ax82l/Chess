@@ -165,8 +165,17 @@ struct EditorCastlingScreen {
     CursorList list;
 };
 
+struct DebugState {
+    bool panel = false;
+    int logLines = 5;
+    static constexpr int kMinLogLines = 1;
+    static constexpr int kMaxLogLines = 30;
+};
+
 struct AppContext {
     AppState state = AppState::MainMenu;
+
+    DebugState debug;
 
     bool settingsOpen = false;
 

@@ -21,6 +21,7 @@
 #include <cctype>
 #include <csignal>
 #include <iostream>
+#include <optional>
 #include <string>
 #include "app_context.hpp"
 #include "command.hpp"
@@ -29,6 +30,7 @@
 #include "settings_persistence.hpp"
 #include "terminal_input.hpp"
 #include "terminal_ui.hpp"
+#include "logger.hpp"
 
 #include "game_actions.hpp"
 #include "menu_ui.hpp"
@@ -48,6 +50,56 @@ struct ScreenGuard {
     ScreenGuard() { ui::initScreen(); }
     ~ScreenGuard() { ui::shutdownScreen(); }
 };
+
+struct CliOptions {
+    bool debug = false;
+    bool help = false;
+    std::optional<log::Level> level;
+    std::string logFile;
+    std::string error;
+};
+
+const char* kUsage =
+    "Usage: chess_tui [options]\n"
+    "  --debug              developer mode: technical side panel and a debug log (level info)\n"
+    "  --log-level=LEVEL    off, error, warn, info, debug or trace\n"
+    "  --log-file=PATH      write the log to PATH instead of ~/.chess_by_ax82l_debug.log\n"
+    "                       (only used while logging is on: add --debug or --log-level)\n"
+    "  -h, --help           show this text\n"
+    "Inside the program: /debug, /loglevel and /log do the same without restarting.\n";
+
+CliOptions parseArgs(int argc, char** argv) {
+    CliOptions cli;
+    for (int i = 1; i < argc; i++) {
+        std::string arg = argv[i];
+        auto valueOf = [&](const std::string& name, std::string& out) -> bool {
+            if (arg == name) {
+                if (i + 1 >= argc) { cli.error = name + " needs a value."; return true; }
+                out = argv[++i];
+                return true;
+            }
+            if (arg.rfind(name + "=", 0) == 0) { out = arg.substr(name.size() + 1); return true; }
+            return false;
+        };
+        std::string value;
+        if (arg == "--debug") cli.debug = true;
+        else if (arg == "-h" || arg == "--help") cli.help = true;
+        else if (valueOf("--log-level", value)) {
+            if (!cli.error.empty()) return cli;
+            auto level = log::parseLevel(value);
+            if (!level) { cli.error = "Unknown log level '" + value + "'."; return cli; }
+            cli.level = *level;
+        } else if (valueOf("--log-file", value)) {
+            if (!cli.error.empty()) return cli;
+            if (value.empty()) { cli.error = "--log-file needs a path."; return cli; }
+            cli.logFile = value;
+        } else {
+            cli.error = "Unknown option '" + arg + "'.";
+            return cli;
+        }
+    }
+    return cli;
+}
 
 std::string autoStatusLine(const AppContext& ctx, const Board& board, bool inCheck) {
     if (ctx.state != AppState::InGame) return "";
@@ -105,11 +157,30 @@ std::string processTypedLine(AppContext& ctx, CommandRouter& router, const std::
 }
 
 int main(int argc, char** argv) {
+    log::Logger& logger = log::Logger::instance();
+    CliOptions cli = parseArgs(argc, argv);
+    if (cli.help) { std::cout << kUsage; return 0; }
+    if (!cli.error.empty()) { std::cerr << cli.error << "\n" << kUsage; return 2; }
+
     std::signal(SIGPIPE, SIG_IGN);
     input::installTerminalRestoreHandlers();
     AppContext ctx;
     CommandRouter router;
     loadSettings(ctx.settings);
+
+    DebugSettings savedDebug;
+    loadDebugSettings(savedDebug);
+    ctx.debug.panel = savedDebug.panel;
+    log::Level startLevel = savedDebug.level;
+    if (cli.debug) {
+        ctx.debug.panel = true;
+        if (!cli.level && static_cast<int>(startLevel) < static_cast<int>(log::Level::Info)) startLevel = log::Level::Info;
+    }
+    if (cli.level) startLevel = *cli.level;
+    logger.setPreferredPath(cli.logFile);
+    bool logFileOk = logger.configure(startLevel, logger.preferredPath());
+    LOG_INFO("app", "started, version " << content::versionString() << ", log level " << log::levelName(startLevel)
+                    << (cli.debug ? ", --debug" : "") << (logFileOk ? "" : ", log file could not be opened"));
     ctx.engineManager.init(argc > 0 ? argv[0] : "");
     puzzle::loadPuzzleData(ctx.puzzle, ctx.engineManager.exeDirectory());
     puzzle::refreshWorker(ctx.puzzle);
@@ -354,6 +425,7 @@ int main(int argc, char** argv) {
         }
     }
 
+    LOG_INFO("app", "shutting down");
     ctx.puzzle.worker.stop();
     if (ctx.puzzle.loaded) puzzle::savePuzzleData(ctx.puzzle);
     }

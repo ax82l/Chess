@@ -181,6 +181,22 @@ namespace {
     const std::string kEngineOptPrefix = "engine_opt.";
 }
 
+bool saveDebugSettings(const DebugSettings& debug) {
+    KV values = readAll();
+    values["debug_panel"] = boolToString(debug.panel);
+    values["log_level"] = log::levelName(debug.level);
+    return writeAll(values);
+}
+
+bool loadDebugSettings(DebugSettings& debug) {
+    KV values = readAll();
+    if (auto it = values.find("debug_panel"); it != values.end()) debug.panel = boolFromString(it->second, debug.panel);
+    if (auto it = values.find("log_level"); it != values.end()) {
+        if (auto level = log::parseLevel(it->second)) debug.level = *level;
+    }
+    return !values.empty();
+}
+
 std::map<std::string, std::string> loadEngineOptionValues(const std::string& engineId) {
     std::map<std::string, std::string> result;
     KV values = readAll();

@@ -22,6 +22,7 @@
 #include "notation.hpp"
 #include "engine_slots.hpp"
 #include "move_utils.hpp"
+#include "logger.hpp"
 #include <chrono>
 #include <cstdlib>
 
@@ -48,6 +49,7 @@ namespace {
         ctx.result = (loser == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
         ctx.resultReason = "time";
         ctx.clock.pause(now);
+        LOG_INFO("game", "flag fall: " << (loser == Color::WHITE ? "white" : "black") << " ran out of time");
     }
 
     EngineSlot slotForGameSide(const AppContext& ctx, bool isWhiteEngine) {
@@ -106,7 +108,11 @@ void refreshGameResult(AppContext& ctx) {
             ctx.resultReason = "threefold repetition";
         }
     }
-    if (ctx.result != GameResult::ONGOING) abandonEngineSearches(ctx);
+    if (ctx.result != GameResult::ONGOING) {
+        LOG_INFO("game", "game over: " << (ctx.result == GameResult::WHITE_WINS ? "white wins" : ctx.result == GameResult::BLACK_WINS ? "black wins" : "draw")
+                         << " (" << ctx.resultReason << ") after " << ctx.history.size() << " plies");
+        abandonEngineSearches(ctx);
+    }
 }
 
 void abandonEngineSearches(AppContext& ctx) {
@@ -133,6 +139,9 @@ void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& lega
     ctx.repetitionKeys.push_back(ctx.board.positionKey());
     ctx.clock.onMoveMade(mover, now);
     ctx.boardGeneration++;
+    LOG_INFO("game", "ply " << ctx.history.size() << ": " << san << " (" << moveToUci(move) << ") by "
+                     << (mover == Color::WHITE ? "white" : "black") << ", generation " << ctx.boardGeneration);
+    LOG_DEBUG("game", "fen after ply " << ctx.history.size() << ": " << ctx.board.toFEN());
     refreshGameResult(ctx);
 }
 
@@ -152,6 +161,7 @@ void undoLastMove(AppContext& ctx) {
     auto now = Clock::now();
     ctx.clock.restore(entry.clockBefore, ctx.board.sideToMove(), now);
     ctx.clock.resume(now);
+    LOG_INFO("game", "undo: took back " << entry.san << ", now " << ctx.history.size() << " plies, generation " << ctx.boardGeneration);
 }
 
 void redoLastMove(AppContext& ctx) {
@@ -169,6 +179,7 @@ void redoLastMove(AppContext& ctx) {
     ctx.selectedSquare.reset();
     ctx.clock.onMoveMade(entry.movedBy, now);
     ctx.boardGeneration++;
+    LOG_INFO("game", "redo: replayed " << entry.san << ", now " << ctx.history.size() << " plies, generation " << ctx.boardGeneration);
     refreshGameResult(ctx);
 }
 
@@ -232,6 +243,7 @@ void pumpEngineTurn(AppContext& ctx) {
         ctx.result = isWhite ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
         ctx.resultReason = reason;
         ctx.statusMessage = message;
+        LOG_WARN("game", "forfeit by " << (isWhite ? "white" : "black") << ": " << reason);
     };
 
     if (!engine) {
@@ -256,18 +268,25 @@ void pumpEngineTurn(AppContext& ctx) {
         }
         engine->startSearch(limits);
         ctx.engineSearchGeneration = ctx.boardGeneration;
+        LOG_DEBUG("game", "engine turn started for " << (isWhite ? "white" : "black") << ", generation " << ctx.boardGeneration
+                          << (limits.useClock ? ", with clock" : ", no clock"));
         return;
     }
 
     auto polled = engine->pollSearch(30);
     if (!polled) return;
     if (!engine->alive()) { forfeit("engine disconnected", "Engine disconnected — game ended."); return; }
-    if (ctx.engineSearchGeneration != ctx.boardGeneration) return;
+    if (ctx.engineSearchGeneration != ctx.boardGeneration) {
+        LOG_INFO("game", "ignored an engine move from an outdated position (search generation " << ctx.engineSearchGeneration
+                         << ", board generation " << ctx.boardGeneration << ")");
+        return;
+    }
 
     std::vector<Move> legalMoves = ctx.board.generateLegalMoves();
     auto matched = validateEngineMove(polled->bestMoveUci, legalMoves);
     if (!matched) {
         std::string offending = polled->bestMoveUci;
+        LOG_ERROR("game", "engine returned an unplayable move: '" << offending << "' in " << ctx.board.toFEN());
         ctx.gameEngineWhite.reset();
         ctx.gameEngineBlack.reset();
         forfeit("illegal engine move", "Engine returned an unplayable move (" + offending + ") — game ended.");
@@ -290,12 +309,16 @@ void armPendingSearch(AppContext& ctx, PendingSearchKind kind, PendingEngineRole
         pending.clockPaused = true;
     }
     ctx.pending = pending;
+    LOG_INFO("search", (kind == PendingSearchKind::Hint ? "hint" : "eval") << " armed, serial " << pending.serial
+                       << ", hard stop in " << searchHardTimeoutMs(limits) << " ms");
 }
 
 void cancelPendingSearch(AppContext& ctx, const std::string& message) {
     if (!ctx.pending.active()) return;
     PendingSearch pending = ctx.pending;
     ctx.pending = PendingSearch{};
+    LOG_INFO("search", "pending " << (pending.kind == PendingSearchKind::Hint ? "hint" : "eval") << " cancelled, serial " << pending.serial
+                       << (message.empty() ? "" : ": ") << message);
     UciEngine* engine = engineForRole(ctx, pending.role);
     if (engine && engine->isSearching() && engine->searchSerial() == pending.serial) engine->abandonSearch();
     if (pending.clockPaused && ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
@@ -321,6 +344,7 @@ void pumpPendingSearch(AppContext& ctx) {
         if (!engine->isSearching()) {
             cancelPendingSearch(ctx, engine->alive() ? "Search cancelled." : "The engine disconnected.");
         } else if (!pending.stopSent && now >= pending.stopAt) {
+            LOG_WARN("search", "hard timeout reached, sending stop (serial " << pending.serial << ")");
             engine->stopSearch();
             ctx.pending.stopSent = true;
             ctx.pending.giveUpAt = now + std::chrono::milliseconds(kStopGraceMs);
@@ -331,6 +355,8 @@ void pumpPendingSearch(AppContext& ctx) {
     }
 
     bool alive = engine->alive();
+    LOG_INFO("search", "pending " << (pending.kind == PendingSearchKind::Hint ? "hint" : "eval") << " finished, bestmove '"
+                       << result->bestMoveUci << "', depth " << result->depthReached << (alive ? "" : ", engine gone"));
     ctx.pending = PendingSearch{};
     if (pending.clockPaused && ctx.state == AppState::InGame && ctx.result == GameResult::ONGOING) {
         ctx.clock.resume(Clock::now());
@@ -365,6 +391,8 @@ void startEngineGame(AppContext& ctx, CommandRouter& router, GameMode mode) {
     router.tryHandle("/n", ctx, outcome);
     if (!outcome.success) { ctx.statusMessage = outcome.message; return; }
     ctx.currentGameMode = mode;
+    LOG_INFO("game", "new " << (mode == GameMode::PvE ? "PvE" : "EvE") << " game, white='" << ctx.eveWhiteEngineId
+                     << "' black='" << ctx.eveBlackEngineId << "' pve='" << ctx.pveEngineId << "'");
     ctx.gameEngineWhite = std::move(white);
     ctx.gameEngineBlack = std::move(black);
     ctx.whiteAtBottom = (mode == GameMode::EvE) || ctx.pveHumanIsWhite;

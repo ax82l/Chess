@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "terminal_input.hpp"
+#include "logger.hpp"
 #include <cstdio>
 #include <optional>
 #include <unistd.h>
@@ -34,6 +35,7 @@ namespace {
     volatile sig_atomic_t g_termiosSaved = 0;
 
     void restoreTerminalAndDie(int sig) {
+        log::Logger::instance().writeCrashNote(sig);
         if (g_termiosSaved) tcsetattr(STDIN_FILENO, TCSAFLUSH, &g_savedTermios);
         static const char leave[] = "\033[?25h\033[?1049l";
         ssize_t ignored = write(STDOUT_FILENO, leave, sizeof(leave) - 1);

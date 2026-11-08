@@ -1,6 +1,16 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0.p11] 2026-11-08
+
+### Added (developer tools, nothing changes for a player who never turns them on):
+- **Debug log** (`logger.hpp/cpp`): thread-safe, five levels (error, warn, info, debug, trace), off by default. It writes to `~/.chess_by_ax82l_debug.log` (mode 0600, one line per write so a crash loses nothing, rotated to `.log.1` at 1 MB) and keeps the last 200 lines in memory for the panel. Control characters in logged text are replaced, lines are cut at 1000 characters, and the home directory is shown as `~`.
+- **What is logged:** every UCI line sent to or read from an engine (`go`, `stop`, `bestmove` at info; `position`, `setoption`, `isready`, `ucinewgame`, `readyok` at debug; engine `info` and `option` lines at trace, with `info` limited to about 4 per second and a count of the skipped ones); engine connect, handshake, errors, abandoned searches and discarded stale `bestmove`s; every move, undo, redo, resignation, flag fall, forfeit and game result; hint/eval searches armed, finished, cancelled or stopped by the hard timeout; ignored engine moves from an outdated position; profile and bank loads and saves, failed file commits; the puzzle generator starting, stopping, widening and what it produced. A fatal signal writes `CRASH caught signal N` straight to the file from the signal handler.
+- **Debug panel:** `/debug` (or `--debug`) shows, beside the board when the terminal is at least ~90 columns wide and under it otherwise: screen and mode, ply, board revision and generation, FEN fields, a stable position hash, legal-move count and check, clocks, the pending search, each engine's status with depth, nps and hash use, puzzle bank and generator figures, terminal size, the FEN, the last UCI lines and the last log lines. On menus a one-line footer shows the log level and file.
+- **Commands:** `/debug [on|off]` (turning it on starts logging at info if it was off; off stops logging), `/loglevel [off|error|warn|info|debug|trace]`, `/log [n|clear|path]` (n = how many log lines the panel shows, 1-30). All three work on every screen, and the choice is saved in the settings file (`debug_panel`, `log_level`).
+- **Command line:** `--debug`, `--log-level=LEVEL`, `--log-file=PATH`, `--help`. Flags win over the saved settings for that run and do not change them; an unknown option prints the usage and exits with status 2.
+- Tests: new `test_log` (levels, file format, filtering, sanitising, `~` scrubbing, memory cap, rotation, 4 threads x 250 lines, crash note, unwritable path, UCI trace at each level against `fake_engine.sh`, stale-bestmove and failure lines, panel content and edge cases, settings round trip, the three commands, game logging).
+
 ## [0.4.0.p10] 2026-10-04
 
 ### Fixed (from the phase 10 QA pass):
@@ -14,6 +24,7 @@
 - Shadowed lambda parameter in `color_theme.cpp` (the only compiler warning left in the project).
 
 ### Changed :
+- **License file renamed** from `license.txt` to `LICENSE` (the standard name); the About -> View Full License screen now loads `LICENSE`. The GPL notice was added to `CMakeLists.txt` and `tests/fake_engine.sh`, and a short `README.md` was added.
 - **Why:** with Hardest (+400) on a 2009 profile the background generator wanted 2000-2899 and found nothing in a minute (8 threads, 55 games). The old source (blunders in weak self-play games) almost never produces puzzles that hard: about 5 of the 410 shipped puzzles were above 1500.
 - **Mate hunt in real games:** every position of every self-play game is checked with the exact forced-mate solver (mate in 2-3); only positions that really have a forced mate go to the expensive verification.
 - **Synthetic tactical positions:** small random positions (kings plus a few pieces, no pawns on the back ranks), the exact solver looks for forced mates of 2-5 moves, a retrograde step invents the opponent's last move so the puzzle still starts with a move being played, and the same strict search verifies the solution. Roughly 100 puzzles per minute per core instead of about one. `GeneratorConfig` has `syntheticShare` (60 %), `mateHunt`, `mateHuntMaxMoves`, `syntheticSamples`, `syntheticMaxMoves`.
