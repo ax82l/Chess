@@ -19,6 +19,11 @@ final class Core {
     static native void log(String tag, String text);
     static native String devInfo();
     static native String save();
+    static native void redo();
+    static native void blackTime(int minutes, int increment);
+    static native String presets();
+    static native String text_lines(boolean help);
+    static native String stats();
     static native void load(String data);
     static native boolean text(String move);
     static native void rules(boolean threefold, boolean fiftyMove);

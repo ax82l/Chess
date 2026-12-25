@@ -2,6 +2,7 @@
 #include "game.hpp"
 #include "puzzles.hpp"
 #include "logger.hpp"
+#include "content_text.hpp"
 static Game game;
 static Puzzles puzzles;
 static const Board& shown() { return puzzles.on ? puzzles.session.board() : game.board; }
@@ -58,6 +59,26 @@ FN(jstring, status)(JNIEnv* e, jclass) {
 }
 FN(jstring, pgn)(JNIEnv* e, jclass) { return str(e, game.pgn()); }
 FN(jstring, fen)(JNIEnv* e, jclass) { return str(e, shown().toFEN()); }
+FN(void, blackTime)(JNIEnv*, jclass, jint m, jint i) { game.blackMin = m; game.blackInc = i; }
+FN(jstring, presets)(JNIEnv* e, jclass) {
+    std::string s;
+    for (const TimePreset& p : timePresets())
+        s += p.category + " " + std::to_string(p.minutes) + "+" + std::to_string(p.incrementSec) + "\n";
+    return str(e, s);
+}
+FN(jstring, text_1lines)(JNIEnv* e, jclass, jboolean help) {
+    std::string s;
+    for (const auto& line : help ? content::helpLines() : content::aboutLines()) s += line + "\n";
+    return str(e, s);
+}
+FN(jstring, stats)(JNIEnv* e, jclass) {
+    const auto& p = puzzles.profile;
+    return str(e, "Rating: " + std::to_string(p.shownRating()) + "\nSolved: " + std::to_string(p.solved)
+        + "\nFailed: " + std::to_string(p.failed) + "\nStreak: " + std::to_string(p.streak)
+        + "\nBest streak: " + std::to_string(p.bestStreak) + "\nPeak: " + std::to_string(p.peak)
+        + "\nPuzzles in bank: " + std::to_string(puzzles.bank.size()));
+}
+FN(void, redo)(JNIEnv*, jclass) { if (!puzzles.on) game.redo(); }
 FN(jstring, save)(JNIEnv* e, jclass) { return str(e, game.save()); }
 FN(void, load)(JNIEnv* e, jclass, jstring s) { game.load(cpp(e, s)); }
 FN(jboolean, text)(JNIEnv* e, jclass, jstring s) { return !puzzles.on && game.text(cpp(e, s)); }

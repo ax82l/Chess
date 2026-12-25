@@ -10,5 +10,5 @@ foreach(n board notation time_control bb_attacks bb_position bb_eval bb_search d
   list(APPEND SRC ${T}/src/${n}.cpp)
 endforeach()
 add_library(chessbridge SHARED bridge.cpp ${SRC})
-target_include_directories(chessbridge PRIVATE ${T}/include)
+target_include_directories(chessbridge PRIVATE ${T}/include ${T}/../terminal/include)
 target_link_options(chessbridge PRIVATE -Wl,-z,max-page-size=16384)

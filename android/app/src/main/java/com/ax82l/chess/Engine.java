@@ -2,7 +2,7 @@ package com.ax82l.chess;
 import java.io.*;
 import java.util.concurrent.*;
 final class Engine {
-    static final class Reply { String best, score = "", line = ""; }
+    static final class Reply { String best, score = "", line = "", info = ""; }
     private final Process process;
     private final BufferedReader in;
     private final Writer out;
@@ -25,7 +25,7 @@ final class Engine {
             throw new IOException("su copy failed");
         return new Engine("su", "2000", "-c", target);
     }
-    private void send(String s) throws IOException { Core.log("engine >", s); out.write(s + "\n"); out.flush(); }
+    private synchronized void send(String s) throws IOException { Core.log("engine >", s); out.write(s + "\n"); out.flush(); }
     private void waitFor(String prefix, Reply reply) throws IOException {
         ScheduledFuture<?> timer = watchdog.schedule(() -> process.destroyForcibly(), 20, TimeUnit.SECONDS);
         try {
@@ -34,6 +34,7 @@ final class Engine {
                 if (reply != null && line.startsWith("info ") && line.contains(" score ") && line.contains(" pv ")) {
                     String[] t = line.substring(line.indexOf(" score ") + 7).split(" ");
                     reply.score = t[0] + " " + t[1];
+                    reply.info = line;
                     reply.line = line.substring(line.indexOf(" pv ") + 4);
                 }
                 if (!line.startsWith("info ")) Core.log("engine <", line);
@@ -46,10 +47,13 @@ final class Engine {
         } finally { timer.cancel(false); }
     }
     void option(String name, int value) throws IOException { send("setoption name " + name + " value " + value); }
+    volatile int depth;
+    void stop() { try { send("stop"); } catch (IOException ignored) { } }
+    void raw(String command) throws IOException { send(command); }
     Reply search(String fen, int millis) throws IOException {
         Reply r = new Reply();
         send("position fen " + fen);
-        send("go movetime " + millis);
+        send("go movetime " + millis + (depth > 0 ? " depth " + depth : ""));
         waitFor("bestmove", r);
         return r;
     }

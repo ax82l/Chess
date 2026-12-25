@@ -9,15 +9,21 @@ struct Game {
     struct Ply { UndoInfo undo; std::string san; ClockSnapshot clock; };
     Board board; GameClock clock; std::vector<Ply> history;
     std::map<std::string,int> seen; std::string startFen;
+    std::vector<Move> redoStack;
     bool threefold = true, fifty = true; int minutes = 0, inc = 0;
     static GameClock::TimePoint now() { return std::chrono::steady_clock::now(); }
+    int blackMin = -1, blackInc = 0;
     void start(int minutes, int inc, const std::string& fen = "") {
         if (fen.empty()) board.setStartPosition(); else board.loadFEN(fen);
-        this->minutes = minutes; this->inc = inc; startFen = board.toFEN(); history.clear(); seen.clear(); ++seen[board.positionKey()];
+        this->minutes = minutes; this->inc = inc; startFen = board.toFEN(); history.clear(); redoStack.clear(); seen.clear(); ++seen[board.positionKey()];
         clock.disable();
         if (minutes > 0) {
             TimeControlConfig c; c.timed = true;
             c.white.presetIndex = -1; c.white.customMinutes = minutes; c.white.customIncrementSec = inc;
+            if (blackMin > 0) {
+                c.sameForBoth = false; c.black.presetIndex = -1;
+                c.black.customMinutes = blackMin; c.black.customIncrementSec = blackInc;
+            }
             clock.configure(c, board.sideToMove(), now());
         }
     }
@@ -39,6 +45,7 @@ struct Game {
             Ply p; p.san = moveToSAN(board, m, legal); p.clock = clock.snapshot(now());
             Color mover = board.sideToMove();
             board.makeMove(m, p.undo);
+            if (!redoStack.empty() && redoStack.back() == m) redoStack.pop_back(); else redoStack.clear();
             history.push_back(p); ++seen[board.positionKey()];
             if (clock.enabled()) {
                 clock.onMoveMade(mover, now());
@@ -51,6 +58,7 @@ struct Game {
     void undo() {
         if (history.empty()) return;
         --seen[board.positionKey()];
+        redoStack.push_back(history.back().undo.move);
         board.unmakeMove(history.back().undo);
         if (clock.enabled()) { clock.restore(history.back().clock, board.sideToMove(), now()); clock.resume(now()); }
         history.pop_back();
@@ -84,6 +92,10 @@ struct Game {
         auto legal = board.generateLegalMoves(); annotateCheckFlags(board, legal);
         auto m = parseUserMove(input, legal, board);
         return m && move(m->from, m->to, static_cast<int>(m->promotion));
+    }
+    void redo() {
+        if (redoStack.empty()) return;
+        Move m = redoStack.back(); move(m.from, m.to, static_cast<int>(m.promotion));
     }
     std::string pgn() {
         std::string out = "[Result \"" + result() + "\"]\n";
