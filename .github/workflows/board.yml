@@ -12,12 +12,24 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # the full history, to count commits
       - name: Build
         run: |
           cmake -S terminal -B build -DCMAKE_BUILD_TYPE=Release
           cmake --build build --target board_svg -j4
-      - name: Publish to the board branch
+      - name: Draw and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          export COMMITS=$(git rev-list --count HEAD)
+          langs=$(gh api "repos/$GITHUB_REPOSITORY/languages")
+          export CPP_BYTES=$(echo "$langs" | jq '."C++" // 0')
+          export JAVA_BYTES=$(echo "$langs" | jq '.Java // 0')
+          export OTHER_BYTES=$(echo "$langs" | jq '[to_entries[] | select(.key != "C++" and .key != "Java") | .value] | add // 0')
+          if git fetch -q origin board; then
+            export PREVIOUS_THEME=$(git show FETCH_HEAD:board.svg | sed -n 's/^<!--theme:\([0-3]\)-->$/\1/p')
+          fi
           mkdir out && ./build/board_svg > out/board.svg
           cd out
           git init -q -b board
@@ -25,4 +37,4 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add board.svg
           git commit -qm "Update board"
-          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" board
+          git push -f "https://x-access-token:${GH_TOKEN}@github.com/$GITHUB_REPOSITORY" board
