@@ -4,7 +4,13 @@ A chess platform for the terminal and for Android, sharing one game core written
 
 Copyright (C) 2026 ax82l
 
-## Features
+<div align="center">
+
+![Mate in 1](https://raw.githubusercontent.com/ax82l/Chess/board/board.svg)
+
+</div>
+
+
 
 - **Play:** PvP, PvE and EvE, with optional clocks and increments.
 - **Engines:** any UCI engine, with per-engine options. The Android app ships with Stockfish 19.
