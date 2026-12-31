@@ -95,9 +95,5 @@ https://github.com/official-stockfish/Stockfish, built by `engines/stockfish/bui
 
 ## Signature
 
-<!-- ====== EDIT HERE: replace the lines below with your own signature ====== -->
-
-**Made by:** YOUR NAME  
-**Contact:** YOUR LINK OR EMAIL
-
-<!-- ====== END OF SIGNATURE ====== -->
+**Made by:** ax82l
+**Contact:** 0ax82l@gmail.com
