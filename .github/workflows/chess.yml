@@ -1,39 +1,103 @@
+# chess.yml
+# Chess — Terminal Chess Platform
+# Copyright (C) 2026 ax82l
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 name: Chess
 on: [push, workflow_dispatch]
 permissions:
   contents: write
+concurrency:
+  group: chess-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  build:
+  unpack:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - name: Unpack zip
         run: |
-          zip=$(ls [Cc]hess*.zip 2>/dev/null | head -1)
-          [ -z "$zip" ] && exit 0
+          shopt -s nullglob
+          zips=([Cc]hess*.zip)
+          [ ${#zips[@]} -eq 0 ] && exit 0
+          zip="${zips[0]}"
+          rm -rf /tmp/x && mkdir /tmp/x
           unzip -q "$zip" -d /tmp/x
-          rm -rf /tmp/x/chess/.github
-          cp -r /tmp/x/chess/. .
-          rm "$zip"
+          src=$(dirname "$(find /tmp/x -maxdepth 2 -type d -name android | head -1)")
+          [ -d "$src/core" ] || { echo "Project folder not found in $zip"; exit 1; }
+          rm -rf "$src/.github"
+          cp -r "$src/." .
+          if [ -d buildin_engine ]; then
+            cp -rn buildin_engine/. builtin_engine/
+            rm -rf buildin_engine
+          fi
+          rm "${zips[@]}"
           git config user.name github-actions
           git config user.email github-actions@github.com
           git add -A
           git commit -m "Unpack project"
           git push
 
+  android:
+    needs: unpack
+    runs-on: ubuntu-latest
+    env:
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.ref }}'}
       - uses: actions/setup-java@v4
         with: {distribution: temurin, java-version: 17}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.9'}
-      - run: bash engines/stockfish/build.sh
-      - run: gradle -p android assembleDebug
-      - uses: actions/upload-artifact@v4
-        with: {name: chess-apk, path: android/app/build/outputs/apk/debug/*.apk}
-
-      - name: Terminal build and tests
-        if: always()
+      - name: Install the pinned NDK
         run: |
-          cmake -S terminal -B build
-          cmake --build build -j4
-          ctest --test-dir build --output-on-failure
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018" > /dev/null || true
+          test -d "$ANDROID_HOME/ndk/27.2.12479018"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+      - run: bash engines/stockfish/build.sh
+      - name: Release key
+        if: env.KEYSTORE_BASE64 != ''
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
+          echo "KEYSTORE_FILE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+      - name: Warn when there is no release key
+        if: env.KEYSTORE_BASE64 == ''
+        run: echo "::warning::No KEYSTORE_BASE64 secret. The APK is signed with a temporary key and cannot update an installed copy."
+      - run: gradle -p android assembleRelease
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+      - uses: actions/upload-artifact@v4
+        with: {name: chess-apk, path: android/app/build/outputs/apk/release/*.apk}
+
+  terminal:
+    needs: unpack
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {flags: '', skip: '^$'}
+          # the puzzle test is too slow under sanitizers for its 180 s limit
+          - {flags: '-fsanitize=address,undefined', skip: 'test_puzzle'}
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: '${{ github.ref }}'}
+      - run: cmake -S terminal -B build -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+      - run: cmake --build build -j4
+      - run: ctest --test-dir build --output-on-failure -E '${{ matrix.skip }}'
