@@ -418,7 +418,8 @@ void handleConfirmKey(AppContext& ctx, const KeyPress& kp) {
     ConfirmPurpose purpose = ctx.confirm.purpose;
     ctx.confirm = ConfirmDialog{};
     if (purpose == ConfirmPurpose::DrawOffer) {
-        if (yes) { ctx.result = GameResult::DRAW; ctx.resultReason = "agreement"; }
+        if (ctx.result != GameResult::ONGOING) ctx.statusMessage = "The game has already ended.";
+        else if (yes) { ctx.result = GameResult::DRAW; ctx.resultReason = "agreement"; }
         else ctx.statusMessage = "Draw declined.";
     } else if (purpose == ConfirmPurpose::ClearBoard) {
         if (yes) ctx.editorBoard.clear();

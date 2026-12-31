@@ -19,6 +19,7 @@
   */
 #include "puzzle_bank.hpp"
 #include "bb_position.hpp"
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -210,6 +211,9 @@ bool PuzzleBank::loadFile(const std::string& path, bool overrideExisting) {
         if (line.empty() || line[0] == '#') continue;
         Puzzle p;
         if (!parsePuzzleLine(line, p)) continue;
+        static const std::set<std::string> retired = {"dw5gqj", "mdxxxx", "xmj46v", "89670l", "edz84g", "4palkl",
+            "yfrunb", "2l5xli", "pw834d", "tkl6iu", "13833t", "ynyymx", "wnkg8c"};
+        if (retired.count(p.id)) continue;
         if (Puzzle* existing = findMutable(p.id)) {
             if (overrideExisting) {
                 int oldBucket = bucketOf(existing->rating.rating);

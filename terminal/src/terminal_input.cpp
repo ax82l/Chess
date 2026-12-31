@@ -19,6 +19,7 @@
   */
 #include "terminal_input.hpp"
 #include "logger.hpp"
+#include <cerrno>
 #include <cstdio>
 #include <optional>
 #include <unistd.h>
@@ -33,6 +34,9 @@ namespace chess::input {
 namespace {
     termios g_savedTermios;
     volatile sig_atomic_t g_termiosSaved = 0;
+    volatile sig_atomic_t g_resized = 0;
+
+    void noteResize(int) { g_resized = 1; }
 
     void restoreTerminalAndDie(int sig) {
         log::Logger::instance().writeCrashNote(sig);
@@ -52,6 +56,10 @@ void installTerminalRestoreHandlers() {
     for (int sig : {SIGINT, SIGTERM, SIGHUP, SIGQUIT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGABRT}) {
         sigaction(sig, &action, nullptr);
     }
+    struct sigaction resize {};
+    resize.sa_handler = noteResize;
+    sigemptyset(&resize.sa_mask);
+    sigaction(SIGWINCH, &resize, nullptr);
 }
 
 bool stdinIsTty() {
@@ -108,7 +116,10 @@ namespace {
             g_pending.reset();
             return true;
         }
-        return read(STDIN_FILENO, &out, 1) == 1;
+        ssize_t n;
+        do n = read(STDIN_FILENO, &out, 1);
+        while (n < 0 && errno == EINTR);
+        return n == 1;
     }
 
     void pushBack(unsigned char c) {
@@ -117,7 +128,12 @@ namespace {
 }
 
 KeyPress readKey(int timeoutMs, bool textMode) {
-    if (timeoutMs >= 0 && !byteReady(timeoutMs)) return {Key::Timeout};
+    for (;;) {
+        if (g_resized) { g_resized = 0; return {Key::Resize}; }
+        if (byteReady(timeoutMs < 0 ? 1000 : timeoutMs)) break;
+        if (g_resized) continue;
+        if (timeoutMs >= 0) return {Key::Timeout};
+    }
 
     unsigned char c;
     if (!readByte(c)) return {Key::None};
@@ -130,19 +146,24 @@ KeyPress readKey(int timeoutMs, bool textMode) {
         if (!byteReady(50)) return {Key::Escape};
         unsigned char c2;
         if (!readByte(c2)) return {Key::Escape};
-        if (c2 != '[') { pushBack(c2); return {Key::Escape}; }
+        if (c2 != '[' && c2 != 'O') { pushBack(c2); return {Key::Escape}; }
 
-        if (!byteReady(50)) return {Key::Escape};
-        unsigned char c3;
-        if (!readByte(c3)) return {Key::Escape};
-
-        switch (c3) {
-            case 'A': return {Key::Up};
-            case 'B': return {Key::Down};
-            case 'C': return {Key::Right};
-            case 'D': return {Key::Left};
-            default:  return {Key::Escape};
+        bool parameters = false;
+        unsigned char last = 0;
+        while (byteReady(50) && readByte(last)) {
+            if (last >= 0x40 && last <= 0x7E) break;
+            parameters = true;
         }
+        if (!parameters) {
+            switch (last) {
+                case 'A': return {Key::Up};
+                case 'B': return {Key::Down};
+                case 'C': return {Key::Right};
+                case 'D': return {Key::Left};
+                default:  break;
+            }
+        }
+        return {Key::Timeout};
     }
 
     return {Key::Char, static_cast<char>(c)};
@@ -168,10 +189,10 @@ LineInput readLine() {
             if (byteReady(50)) {
                 unsigned char c2;
                 if (readByte(c2)) {
-                    if (c2 == '[' && byteReady(50)) {
-                        unsigned char c3;
-                        readByte(c3);
-                    } else if (c2 != '[') {
+                    if (c2 == '[' || c2 == 'O') {
+                        unsigned char last = 0;
+                        while (byteReady(50) && readByte(last) && (last < 0x40 || last > 0x7E)) {}
+                    } else {
                         pushBack(c2);
                     }
                 }

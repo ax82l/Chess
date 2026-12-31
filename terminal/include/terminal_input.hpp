@@ -27,7 +27,8 @@ enum class Key {
     OpenCommandLine,
     CtrlC,
     Char,
-    Timeout
+    Timeout,
+    Resize
 };
 
 struct KeyPress {

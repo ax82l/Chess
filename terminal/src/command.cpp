@@ -190,6 +190,7 @@ CommandRouter::CommandRouter() {
         [](AppContext& ctx, const std::vector<std::string>&) -> CommandOutcome {
             if (ctx.result != GameResult::ONGOING) return {false, "The game has already ended."};
             if (ctx.confirm.active()) return {false, "A confirmation is already pending."};
+            if (ctx.currentGameMode != GameMode::PvP) return {false, "Draw offers are only available between two players."};
             ctx.confirm.purpose = ConfirmPurpose::DrawOffer;
             ctx.confirm.prompt = "Offer a draw?";
             ctx.confirm.index = 0;

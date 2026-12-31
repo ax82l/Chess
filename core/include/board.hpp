@@ -19,6 +19,7 @@
   */
 #pragma once
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -28,7 +29,7 @@
 namespace chess {
 
 inline uint64_t nextBoardRevision() {
-    static uint64_t counter = 0;
+    static std::atomic<uint64_t> counter{0};
     return ++counter;
 }
 
@@ -57,6 +58,12 @@ public:
     std::string validationError() const;
 
     std::string toFEN() const;
+
+    std::string toEngineFEN() const;
+
+    bool isInsufficientMaterial() const;
+
+    bool canPossiblyMate(Color color) const;
 
     Piece pieceAt(Square sq) const { return squares_[sq]; }
 

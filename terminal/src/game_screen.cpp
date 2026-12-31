@@ -125,14 +125,14 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
         const std::string& item = labels[ctx.gameMenu.list.index];
         CommandOutcome outcome;
         std::string menuLock = boardLockReason(ctx);
-        if ((item == "Undo" || item == "Redo") && !menuLock.empty()) {
+        if ((item == "Undo" || item == "Redo") && !menuLock.empty() && ctx.currentGameMode != GameMode::PvE) {
             ctx.statusMessage = menuLock;
         } else if (item == "Undo") {
-            undoLastMove(ctx);
+            undoForPlayer(ctx);
             ctx.statusMessage = "Move undone.";
             ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
         } else if (item == "Redo") {
-            redoLastMove(ctx);
+            redoForPlayer(ctx);
             ctx.statusMessage = "Move redone.";
             ctx.gameMenu.list.index = std::min(ctx.gameMenu.list.index, static_cast<int>(gameActionLabels(ctx).size()) - 1);
         } else if (item == "Stop") {
@@ -151,8 +151,12 @@ void handleGameKey(AppContext& ctx, CommandRouter& router, const KeyPress& kp, c
             router.tryHandle("/d", ctx, outcome);
             ctx.statusMessage = outcome.message;
         } else if (item == "New game") {
-            router.tryHandle("/n", ctx, outcome);
-            ctx.statusMessage = outcome.message;
+            if (ctx.currentGameMode == GameMode::PvP) {
+                router.tryHandle("/n", ctx, outcome);
+                ctx.statusMessage = outcome.message;
+            } else {
+                startEngineGame(ctx, router, ctx.currentGameMode);
+            }
             ctx.gameMenu.focused = false;
         } else if (item == "Exit") {
             router.tryHandle("/exit", ctx, outcome);

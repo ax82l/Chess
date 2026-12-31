@@ -46,8 +46,13 @@ namespace {
 
     void applyFlagFall(AppContext& ctx, Clock::time_point now) {
         Color loser = ctx.clock.turn();
-        ctx.result = (loser == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
-        ctx.resultReason = "time";
+        if (ctx.board.canPossiblyMate(opposite(loser))) {
+            ctx.result = (loser == Color::WHITE) ? GameResult::BLACK_WINS : GameResult::WHITE_WINS;
+            ctx.resultReason = "time";
+        } else {
+            ctx.result = GameResult::DRAW;
+            ctx.resultReason = "time, insufficient mating material";
+        }
         ctx.clock.pause(now);
         LOG_INFO("game", "flag fall: " << (loser == Color::WHITE ? "white" : "black") << " ran out of time");
     }
@@ -96,6 +101,9 @@ void refreshGameResult(AppContext& ctx) {
             ctx.result = GameResult::DRAW;
             ctx.resultReason = "stalemate";
         }
+    } else if (ctx.board.isInsufficientMaterial()) {
+        ctx.result = GameResult::DRAW;
+        ctx.resultReason = "insufficient material";
     } else if (ctx.rules.fiftyMoveRule && ctx.board.halfmoveClock() >= 100) {
         ctx.result = GameResult::DRAW;
         ctx.resultReason = "fifty-move rule";
@@ -183,6 +191,23 @@ void redoLastMove(AppContext& ctx) {
     refreshGameResult(ctx);
 }
 
+void undoForPlayer(AppContext& ctx) {
+    if (ctx.currentGameMode != GameMode::PvE) { undoLastMove(ctx); return; }
+    Color human = ctx.pveHumanIsWhite ? Color::WHITE : Color::BLACK;
+    bool humanMoved = false;
+    for (const HistoryEntry& entry : ctx.history) if (entry.movedBy == human) humanMoved = true;
+    if (!humanMoved) return;
+    do undoLastMove(ctx);
+    while (!ctx.history.empty() && ctx.board.sideToMove() != human);
+}
+
+void redoForPlayer(AppContext& ctx) {
+    redoLastMove(ctx);
+    if (ctx.currentGameMode != GameMode::PvE) return;
+    Color human = ctx.pveHumanIsWhite ? Color::WHITE : Color::BLACK;
+    while (!ctx.redoStack.empty() && ctx.board.sideToMove() != human) redoLastMove(ctx);
+}
+
 std::string boardLockReason(const AppContext& ctx) {
     if (ctx.state != AppState::InGame || ctx.result != GameResult::ONGOING) return "";
     if (ctx.currentGameMode == GameMode::EvE) {
@@ -214,14 +239,17 @@ void applyEnginePosition(const AppContext& ctx, UciEngine& engine) {
     for (const HistoryEntry& entry : ctx.history) {
         const Move& m = entry.move;
         bool castle = m.isCastleKingside || m.isCastleQueenside;
-        if (m.from == m.to || (castle && std::abs(fileOf(m.to) - fileOf(m.from)) != 2)) {
+        bool standard = !castle || (fileOf(m.from) == 4 && entry.undo.castleRookFrom != NO_SQUARE
+                                    && fileOf(entry.undo.castleRookFrom) == (m.isCastleKingside ? 7 : 0));
+        if (m.from == m.to || !standard) {
             usable = false;
             break;
         }
         moves.push_back(moveToUci(m));
     }
-    if (usable) engine.setPositionWithMoves(ctx.gameStartFen, moves);
-    else engine.setPosition(ctx.board.toFEN());
+    Board start;
+    if (usable && start.loadFEN(ctx.gameStartFen)) engine.setPositionWithMoves(start.toEngineFEN(), moves);
+    else engine.setPosition(ctx.board.toEngineFEN());
 }
 
 void pumpEngineTurn(AppContext& ctx) {

@@ -335,6 +335,7 @@ int main(int argc, char** argv) {
         if (kp.key == Key::Timeout) continue;
         if (kp.key == Key::None) { ctx.quitRequested = true; break; }
         needRedraw = true;
+        if (kp.key == Key::Resize) continue;
 
         if (ctx.chatOpen) {
             if (kp.key == Key::Escape || kp.key == Key::CtrlC) {

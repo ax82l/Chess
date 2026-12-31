@@ -36,6 +36,12 @@ if(CHESS_SANITIZE)
     set(CHESS_SANITIZE_FLAGS -fsanitize=address,undefined -fno-omit-frame-pointer -fno-sanitize-recover=undefined -g -O1)
 endif()
 
+include(CheckIPOSupported)
+check_ipo_supported(RESULT CHESS_IPO_SUPPORTED OUTPUT CHESS_IPO_REASON)
+if(CHESS_IPO_SUPPORTED)
+    set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
+
 add_library(chess_core STATIC
     ../core/src/board.cpp
     ../core/src/notation.cpp

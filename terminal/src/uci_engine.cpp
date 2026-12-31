@@ -198,7 +198,17 @@ std::string UciEngine::name() const {
     return info_.displayName.empty() ? info_.id : info_.displayName;
 }
 
+void UciEngine::flushOptions() {
+    std::vector<std::pair<std::string, std::string>> queued;
+    queued.swap(queuedOptions_);
+    for (const auto& [name, value] : queued) setOption(name, value);
+}
+
 void UciEngine::setOption(const std::string& optName, const std::string& value) {
+    if (status_ == EngineSessionStatus::Searching) {
+        queuedOptions_.emplace_back(optName, value);
+        return;
+    }
     bool isButton = false;
     for (const auto& spec : info_.options) {
         if (spec.name == optName && spec.type == UciOptionType::Button) { isButton = true; break; }
@@ -372,6 +382,7 @@ std::optional<EngineResult> UciEngine::pollSearch(int timeoutMs) {
             result.depthReached = liveInfo_.depth;
             closeSearchTimer();
             status_ = EngineSessionStatus::Ready;
+            flushOptions();
             return result;
         }
         timeoutMs = 0;
@@ -395,6 +406,7 @@ void UciEngine::abandonSearch() {
         staleBestmoves_++;
         LOG_INFO("uci", info_.id << ": search abandoned, " << staleBestmoves_ << " stale bestmove(s) will be discarded");
         status_ = EngineSessionStatus::Ready;
+        flushOptions();
     }
 }
 
@@ -452,12 +464,34 @@ EngineResult UciEngine::search(const SearchLimits& requested) {
 std::vector<std::string> UciEngine::sendRawAndCollect(const std::string& line, int windowMs) {
     std::vector<std::string> collected;
     if (!sendLine(line)) return collected;
-    for (;;) {
+    constexpr size_t kMaxLines = 500;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(windowMs * 6);
+    const bool search = line == "go" || line.rfind("go ", 0) == 0;
+    bool finished = false, truncated = false;
+    while (std::chrono::steady_clock::now() < deadline) {
         auto reply = recvLine(windowMs);
         if (!reply) break;
-        if (reply->rfind("bestmove", 0) == 0 && staleBestmoves_ > 0) { staleBestmoves_--; LOG_INFO("uci", info_.id << ": discarded a stale bestmove (" << staleBestmoves_ << " still expected)"); }
-        collected.push_back(*reply);
+        if (reply->rfind("bestmove", 0) == 0) {
+            finished = true;
+            if (staleBestmoves_ > 0) staleBestmoves_--;
+        }
+        if (collected.size() < kMaxLines) collected.push_back(*reply);
+        else truncated = true;
     }
+    if (search && !finished && sendLine("stop")) {
+        const auto giveUp = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+        while (!finished && std::chrono::steady_clock::now() < giveUp) {
+            auto reply = recvLine(windowMs);
+            if (!reply) continue;
+            if (reply->rfind("bestmove", 0) == 0) {
+                finished = true;
+                collected.push_back(*reply);
+            }
+        }
+        if (!finished) staleBestmoves_++;
+    }
+    if (truncated) collected.push_back("[output truncated]");
+    needsSync_ = true;
     return collected;
 }
 

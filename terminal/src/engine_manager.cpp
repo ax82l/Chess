@@ -128,8 +128,8 @@ void EngineManager::init(const std::string& executableArgv0) {
     enginesFolder_ = dir + "/engines";
     ensureDirectory(enginesFolder_);
 
-    std::string root = dir + "/buildin_engine";
-    for (const char* rel : {"/buildin_engine", "/../buildin_engine", "/../../buildin_engine"}) {
+    std::string root = dir + "/builtin_engine";
+    for (const char* rel : {"/builtin_engine", "/../builtin_engine", "/../../builtin_engine"}) {
         if (pathExists(dir + rel)) { root = dir + rel; break; }
     }
     ensureDirectory(root);

@@ -31,6 +31,8 @@ void abandonEngineSearches(AppContext& ctx);
 void commitMove(AppContext& ctx, const Move& move, const std::vector<Move>& legalMoves);
 void undoLastMove(AppContext& ctx);
 void redoLastMove(AppContext& ctx);
+void undoForPlayer(AppContext& ctx);
+void redoForPlayer(AppContext& ctx);
 
 std::string boardLockReason(const AppContext& ctx);
 

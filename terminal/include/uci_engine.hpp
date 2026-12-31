@@ -95,6 +95,9 @@ public:
     long long hybridElapsedMs() const;
 
 private:
+    void flushOptions();
+
+    std::vector<std::pair<std::string, std::string>> queuedOptions_;
     EngineInfo info_;
     ChildProcess proc_;
     EngineSessionStatus status_ = EngineSessionStatus::NotStarted;

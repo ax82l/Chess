@@ -1,6 +1,30 @@
 # CHANGELOG.md
 # Copyright (C) 2026 ax82l
 
+## [0.4.0] 2026-12-31
+
+### Fixed (rules and core):
+- No castling with the king off its home rank; FEN must have 8 ranks of 8 files; invalid en passant squares are ignored.
+- Insufficient material draws, and flag fall against a side that cannot mate is a draw.
+- Castling rights that engines cannot handle are no longer sent to them; atomic board revision; the mate solver can be cancelled.
+
+### Fixed (terminal):
+- PvE Undo/Redo steps back to your own turn; draw offers only in PvP; New game keeps the mode.
+- Stale analysis evaluations, `/sendraw go infinite` freeze, redraw on resize, long escape sequences.
+- Leaving a puzzle unfinished counts as a failure.
+
+### Android:
+- English interface only; messages drawn by the app instead of system Toasts.
+- Terminal-style layout: editor palette, clocks around the board, inline promotion and confirmations, rule saving,
+  per-engine UCI options, default engine.
+- Fixed puzzle mode sticking, Theme/Analysis changing the game, moving engine pieces, resign/draw not ending the game,
+  engines ignoring the clock, lost state, and clocks after loading.
+- Release build, optional release signing, extra Stockfish build for CPUs with dot product.
+
+### Other:
+- Engine folder is now `builtin_engine/`. Retired faulty puzzles are filtered from old banks. Link-time optimisation.
+- CI: separate unpack, Android and terminal jobs; terminal tests also run with sanitizers.
+
 ## [0.4.0.p11] 2026-11-08
 
 ### Added (developer tools, nothing changes for a player who never turns them on):
@@ -180,13 +204,13 @@
 - Analysis entry screen from the main menu: Start position / Load FEN / Load SAN moves / Exit (previously it dropped straight into a blank board and FEN/SAN needed typed commands).
 - Hints: `/hint` command and a "Hint" button in the game menu, PvP and PvE only. The engine's suggested move lights up in a gold accent color derived from the theme (so it stays readable on any palette), then clears itself after 3 seconds.
 - Depth and Think time settings on the New Game screen. 0 = unlimited for that setting, either one can be used alone or both together. Saved between sessions. Applies to PvE/EvE moves, hints and Evaluate.
-- `buildin_engine/` folder at the project root with an empty subfolder for every platform: android_arm64, android_armv7, linux_arm64, linux_armv7, linux_riscv64, linux_x86_64, macos, windows_arm64, windows_x86_64. The program creates any missing ones on startup and picks the right one for the device.
+- `builtin_engine/` folder at the project root with an empty subfolder for every platform: android_arm64, android_armv7, linux_arm64, linux_armv7, linux_riscv64, linux_x86_64, macos, windows_arm64, windows_x86_64. The program creates any missing ones on startup and picks the right one for the device.
 - The built-in engine becomes the default engine automatically when nothing else is chosen.
 - Help page now lists /eval, /hint, /s and /sendraw.
 
 ### Changed:
-- Engine discovery now searches subfolders (up to two levels) inside `buildin_engine/<platform>/` and `engines/`, so a layout like `buildin_engine/android_arm64/stockfish/<executable>` works (needed for shipping Stockfish's source for GPLv3). Skips `src`, `scripts`, `wiki`, `tests` and hidden folders, and ignores docs and `.nnue` files.
-- Built-in binaries missing the execute permission (typical after unzipping or copying) get `chmod 755` automatically. Only inside `buildin_engine`, only for files over 1 MB with no extension or `.exe`.
+- Engine discovery now searches subfolders (up to two levels) inside `builtin_engine/<platform>/` and `engines/`, so a layout like `builtin_engine/android_arm64/stockfish/<executable>` works (needed for shipping Stockfish's source for GPLv3). Skips `src`, `scripts`, `wiki`, `tests` and hidden folders, and ignores docs and `.nnue` files.
+- Built-in binaries missing the execute permission (typical after unzipping or copying) get `chmod 755` automatically. Only inside `builtin_engine`, only for files over 1 MB with no extension or `.exe`.
 - EvE game menu: removed Undo, Redo, Resign, Draw (and Hint) since there is no human player.
 - Game Rules screen in EvE: removed "Show legal moves".
 - Version string is now `0.4.0-dev-phase4` everywhere (main menu, About).
@@ -227,7 +251,7 @@
 ## [0.4.0.p1] 2026-09-26
 
 ### Added:
-- Engine discovery: drop any UCI engine executable into the auto-created `engines/` folder; also scans `buildin_engine/<platform>/` with full platform detection (Linux/Android/macOS/Windows × arm64/armv7/x86_64/riscv64)
+- Engine discovery: drop any UCI engine executable into the auto-created `engines/` folder; also scans `builtin_engine/<platform>/` with full platform detection (Linux/Android/macOS/Windows × arm64/armv7/x86_64/riscv64)
 - Engine Settings screen: builds its UI dynamically from each engine's own `uci` handshake (options, types, defaults, min/max) — nothing hardcoded
 - Per-engine option values autosave/autoload, and are pruned automatically if an engine's executable disappears
 - Default engine selection

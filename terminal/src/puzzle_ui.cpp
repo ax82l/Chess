@@ -128,6 +128,11 @@ bool executeAction(AppContext& ctx, const std::string& item) {
         startFromUi(ctx);
         if (ctx.state == AppState::InPuzzle) ctx.statusMessage.clear();
     } else if (item == "Exit") {
+        if (app.session.active() && !app.session.finished() && app.session.phase() == PuzzlePhase::Solving
+            && !app.session.hasOutcome() && !app.session.locked()) {
+            app.session.forfeit();
+            puzzle::pumpPuzzles(app, puzzle::PuzzleApp::Clock::now(), true);
+        }
         leavePuzzleScreen(ctx);
         return true;
     }

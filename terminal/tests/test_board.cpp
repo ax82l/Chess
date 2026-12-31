@@ -379,12 +379,21 @@ void testLoadFenNeverLeavesPartialState() {
     CHECK(b.revision() != revisionBefore);
 }
 
+void testRulesRegressions040() {
+    Board castle = fromFen("4k3/8/8/8/R3K2R/8/8/8 w KQ - 0 1");
+    for (const Move& m : castle.generateLegalMoves()) CHECK(!m.isCastleKingside && !m.isCastleQueenside);
+    CHECK(!Board().loadFEN("4k3/8/8/8/8/8/4K3 w - - 0 1"));
+    CHECK(fromFen("4k3/8/8/8/8/8/8/4K3 w - - 0 1").isInsufficientMaterial());
+    CHECK(!fromFen("4k3/8/8/8/8/8/4P3/4K3 w - - 0 1").isInsufficientMaterial());
+    CHECK_EQ(fromFen("4k3/8/8/8/8/8/8/1KR5 w Q - 0 1").toEngineFEN(), std::string("4k3/8/8/8/8/8/8/1KR5 w - - 0 1"));
+}
+
 void testLoadFenStaysLenientAboutPositionContent() {
     CHECK(Board().loadFEN("8/8/8/8/8/8/8/8 w - - 0 1"));
     CHECK(Board().loadFEN("4k3/8/8/8/8/8/8/4K3 w KQkq - 0 1"));
     CHECK(Board().loadFEN("4k3/8/8/8/8/8/4R3/4K3 w - - 0 1"));
     CHECK(Board().loadFEN("4k3/8/8/8/8/8/8/4K3 w - e4 0 1"));
-    CHECK(Board().loadFEN("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN w KQkq - 0 1"));
+    CHECK(!Board().loadFEN("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBN w KQkq - 0 1"));
 }
 
 void testLoadFenRejectsSyntaxErrorsInOptionalFields() {
@@ -487,6 +496,7 @@ void testRevisionTracksMutations() {
 }
 
 int main() {
+    testRulesRegressions040();
     testPerftSuite();
     testStandardCastling();
     testCustomCastling();

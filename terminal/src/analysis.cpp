@@ -76,6 +76,10 @@ void analysisPlayMove(AppContext& ctx, const Move& move, const std::vector<Move>
     ctx.analysisHistory.push_back(HistoryEntry{move, san, mover, undo, ClockSnapshot{}});
     ctx.analysisRedo.clear();
     ctx.selectedSquare.reset();
+    for (auto it = ctx.analysisEvalCache.begin(); it != ctx.analysisEvalCache.end();) {
+        if (it->first >= ctx.analysisHistory.size()) it = ctx.analysisEvalCache.erase(it);
+        else ++it;
+    }
     rebuildAnalysisAfterStep(ctx);
 }
 
@@ -199,7 +203,7 @@ CommandOutcome runAnalysisEval(AppContext& ctx) {
 
     EngineGameSettings settings = loadSlotSettings(EngineSlot::Analysis);
     std::string fen = ctx.analysisBoard.toFEN();
-    engine.setPosition(fen);
+    engine.setPosition(ctx.analysisBoard.toEngineFEN());
     SearchLimits limits;
     limits.depth = settings.depth;
     limits.movetimeMs = settings.thinkTimeMs;

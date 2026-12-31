@@ -99,7 +99,7 @@ private:
     void checkLimits();
 };
 
-bool canForceMate(Position& pos, int plies);
+bool canForceMate(Position& pos, int plies, const std::function<bool()>& stop = {});
 int shortestMate(Position& pos, int maxMoves);
 Mv bestDefence(Position& pos, int maxMoves);
 

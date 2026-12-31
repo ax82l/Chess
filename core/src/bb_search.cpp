@@ -301,24 +301,27 @@ int Searcher::quiesceScore(Position& pos) {
 
 namespace {
 
-bool attackerMates(Position& pos, int plies, bool quietAllowed);
+using StopFn = std::function<bool()>;
 
-bool defenderLoses(Position& pos, int plies, bool quietAllowed) {
+bool attackerMates(Position& pos, int plies, bool quietAllowed, const StopFn& stop);
+
+bool defenderLoses(Position& pos, int plies, bool quietAllowed, const StopFn& stop) {
+    if (stop && stop()) return false;
     MoveList ml;
     pos.generate(ml, false);
     if (ml.size() == 0) return pos.inCheck();
     if (plies <= 0) return false;
     for (Mv m : ml) {
         pos.makeMove(m);
-        bool ok = attackerMates(pos, plies - 1, quietAllowed);
+        bool ok = attackerMates(pos, plies - 1, quietAllowed, stop);
         pos.unmakeMove();
         if (!ok) return false;
     }
     return true;
 }
 
-bool attackerMates(Position& pos, int plies, bool quietAllowed) {
-    if (plies <= 0) return false;
+bool attackerMates(Position& pos, int plies, bool quietAllowed, const StopFn& stop) {
+    if (plies <= 0 || (stop && stop())) return false;
     MoveList ml;
     pos.generate(ml, false);
     for (int pass = 0; pass < 2; pass++) {
@@ -330,7 +333,7 @@ bool attackerMates(Position& pos, int plies, bool quietAllowed) {
             bool consider = (pass == 0) ? check : (!check && quietAllowed);
             bool ok = false;
             if (isMate) ok = true;
-            else if (consider && plies >= 3) ok = defenderLoses(pos, plies - 1, quietAllowed && plies <= 3);
+            else if (consider && plies >= 3) ok = defenderLoses(pos, plies - 1, quietAllowed && plies <= 3, stop);
             pos.unmakeMove();
             if (ok) return true;
         }
@@ -340,9 +343,9 @@ bool attackerMates(Position& pos, int plies, bool quietAllowed) {
 
 }
 
-bool canForceMate(Position& pos, int plies) {
+bool canForceMate(Position& pos, int plies, const std::function<bool()>& stop) {
     if (plies % 2 == 0) plies--;
-    return attackerMates(pos, plies, true);
+    return attackerMates(pos, plies, true, stop);
 }
 
 int shortestMate(Position& pos, int maxMoves) {

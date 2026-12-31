@@ -452,7 +452,7 @@ void PuzzleGenerator::syntheticRound(const CancelFn& cancelled) {
 
         int k = 0;
         for (int m = 1; m <= cfg_.syntheticMaxMoves; m++) {
-            if (canForceMate(pos, 2 * m - 1)) { k = m; break; }
+            if (canForceMate(pos, 2 * m - 1, cancelled)) { k = m; break; }
         }
         if (k < 2) continue;
         stats_.candidates++;
@@ -548,7 +548,7 @@ void PuzzleGenerator::playAndScan(const CancelFn& cancelled) {
         if (cfg_.mateHunt && acceptedHere < cfg_.maxPerGame && idx - lastAcceptedAt >= cfg_.minGapPlies) {
             int k = 0;
             for (int m = 1; m <= cfg_.mateHuntMaxMoves; m++) {
-                if (canForceMate(p, 2 * m - 1)) { k = m; break; }
+                if (canForceMate(p, 2 * m - 1, cancelled)) { k = m; break; }
             }
             if (k >= 2 && (!ratingFilter_ || ratingFilter_(estimateMateRating(k)))) {
                 stats_.candidates++;

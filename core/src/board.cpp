@@ -60,7 +60,13 @@ bool Board::parseFEN(const std::string& fen, std::string& error) {
 
     int file = 0, rank = 7;
     for (char c : boardPart) {
-        if (c == '/') { file = 0; rank--; continue; }
+        if (c == '/') {
+            if (file != 8 || rank == 0) {
+                error = "The piece placement needs 8 ranks of 8 files.";
+                return false;
+            }
+            file = 0; rank--; continue;
+        }
         if (isdigit(static_cast<unsigned char>(c))) {
             if (c < '1' || c > '8') {
                 error = std::string("Invalid digit '") + c + "' in the piece placement.";
@@ -82,6 +88,11 @@ bool Board::parseFEN(const std::string& fen, std::string& error) {
         }
         squares_[makeSquare(file, rank)] = Piece{type, color};
         file++;
+    }
+
+    if (file != 8 || rank != 0) {
+        error = "The piece placement needs 8 ranks of 8 files.";
+        return false;
     }
 
     if (sideStr != "w" && sideStr != "b") {
@@ -110,7 +121,13 @@ bool Board::parseFEN(const std::string& fen, std::string& error) {
             error = "The en passant field must be '-' or a square such as e3.";
             return false;
         }
-        enPassantSquare_ = ep;
+        int dir = sideToMove_ == Color::WHITE ? 1 : -1;
+        int f = fileOf(ep), r = rankOf(ep);
+        if (r == (sideToMove_ == Color::WHITE ? 5 : 2) && squares_[ep].isEmpty()
+            && squares_[makeSquare(f, r + dir)].isEmpty()) {
+            Piece victim = squares_[makeSquare(f, r - dir)];
+            if (victim.type == PieceType::PAWN && victim.color != sideToMove_) enPassantSquare_ = ep;
+        }
     }
 
     halfmoveClock_ = halfmove;
@@ -208,6 +225,44 @@ std::string Board::toFEN() const {
     out << (hasLegalEnPassant() ? squareToString(enPassantSquare_) : std::string("-")) << ' ';
     out << halfmoveClock_ << ' ' << fullmoveNumber_;
     return out.str();
+}
+
+std::string Board::toEngineFEN() const {
+    Board copy = *this;
+    auto is = [&](Square sq, PieceType t, Color c) { return squares_[sq].type == t && squares_[sq].color == c; };
+    bool wk = is(makeSquare(4, 0), PieceType::KING, Color::WHITE);
+    bool bk = is(makeSquare(4, 7), PieceType::KING, Color::BLACK);
+    copy.castleWK_ = castleWK_ && wk && is(makeSquare(7, 0), PieceType::ROOK, Color::WHITE);
+    copy.castleWQ_ = castleWQ_ && wk && is(makeSquare(0, 0), PieceType::ROOK, Color::WHITE);
+    copy.castleBK_ = castleBK_ && bk && is(makeSquare(7, 7), PieceType::ROOK, Color::BLACK);
+    copy.castleBQ_ = castleBQ_ && bk && is(makeSquare(0, 7), PieceType::ROOK, Color::BLACK);
+    return copy.toFEN();
+}
+
+bool Board::isInsufficientMaterial() const {
+    int knights = 0, light = 0, dark = 0;
+    for (Square sq = 0; sq < 64; sq++) {
+        switch (squares_[sq].type) {
+            case PieceType::PAWN: case PieceType::ROOK: case PieceType::QUEEN: return false;
+            case PieceType::KNIGHT: knights++; break;
+            case PieceType::BISHOP: ((fileOf(sq) + rankOf(sq)) % 2 ? light : dark)++; break;
+            default: break;
+        }
+    }
+    if (knights + light + dark <= 1) return true;
+    return knights == 0 && (light == 0 || dark == 0);
+}
+
+bool Board::canPossiblyMate(Color color) const {
+    int minors = 0, enemyPieces = 0;
+    for (Square sq = 0; sq < 64; sq++) {
+        Piece p = squares_[sq];
+        if (p.isEmpty() || p.type == PieceType::KING) continue;
+        if (p.color != color) { enemyPieces++; continue; }
+        if (p.type != PieceType::KNIGHT && p.type != PieceType::BISHOP) return true;
+        minors++;
+    }
+    return minors > 1 || (minors == 1 && enemyPieces > 0);
 }
 
 std::string Board::positionKey() const {
@@ -348,7 +403,9 @@ void Board::generatePawnMoves(Square from, std::vector<Move>& out) const {
         Piece target = squares_[to];
         if (!target.isEmpty() && target.color != pawn.color) {
             addWithPromotion(to, target.type, false);
-        } else if (to == enPassantSquare_) {
+        } else if (to == enPassantSquare_ && target.isEmpty()
+                   && squares_[makeSquare(nf, r)].type == PieceType::PAWN
+                   && squares_[makeSquare(nf, r)].color != pawn.color) {
             addWithPromotion(to, PieceType::PAWN, true);
         }
     }
@@ -450,6 +507,7 @@ Square Board::findCastlingRookSquare(Color us, int rank, bool kingSide) const {
 
 bool Board::canCastle(Color us, Square kingSq, bool kingSide) const {
     int rank = rankOf(kingSq);
+    if (rank != (us == Color::WHITE ? 0 : 7)) return false;
     Square rookSq = findCastlingRookSquare(us, rank, kingSide);
     if (rookSq == NO_SQUARE) return false;
 

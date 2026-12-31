@@ -158,7 +158,7 @@ void refreshWorker(PuzzleApp& app) {
         LOG_INFO("puzzle", "generator starting (" << (app.awaitingPuzzle ? "on demand" : "background") << ", wanted buckets 0x"
                            << std::hex << mask << std::dec << (app.widened ? ", widened" : "") << ")");
     }
-    app.worker.start(app.rng(), app.bank.ids(), mask);
+    if (!app.worker.running()) app.worker.start(app.rng(), app.bank.ids(), mask);
     app.worker.setWantedBuckets(mask);
 }
 

@@ -18,6 +18,7 @@
 * along with this program. If not, see <https://www.gnu.org/licenses/>.
   */
 #include "engine_slots.hpp"
+#include <map>
 #include "logger.hpp"
 #include "engine_manager.hpp"
 #include "settings_persistence.hpp"
@@ -47,11 +48,18 @@ std::string engineSlotLabel(EngineSlot slot) {
     return "Engine";
 }
 
+namespace {
+    std::map<EngineSlot, EngineGameSettings> g_slotCache;
+}
+
 EngineGameSettings loadSlotSettings(EngineSlot slot) {
-    return loadEngineSlotSettings(engineSlotKey(slot));
+    auto found = g_slotCache.find(slot);
+    if (found != g_slotCache.end()) return found->second;
+    return g_slotCache[slot] = loadEngineSlotSettings(engineSlotKey(slot));
 }
 
 bool saveSlotSettings(EngineSlot slot, const EngineGameSettings& settings) {
+    g_slotCache.erase(slot);
     return saveEngineSlotSettings(engineSlotKey(slot), settings);
 }
 
