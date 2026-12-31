@@ -92,6 +92,9 @@ target_link_options(chess_core PUBLIC ${CHESS_SANITIZE_FLAGS})
 add_executable(chess_tui src/main.cpp)
 target_link_libraries(chess_tui PRIVATE chess_core)
 
+add_executable(board_svg tools/board_svg.cpp)
+target_link_libraries(board_svg PRIVATE chess_core)
+
 add_executable(puzzle_seed tools/puzzle_seed.cpp)
 target_link_libraries(puzzle_seed PRIVATE chess_core)
 
