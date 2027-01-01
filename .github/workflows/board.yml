@@ -1,3 +1,20 @@
+# board.yml
+# Chess — Terminal Chess Platform
+# Copyright (C) 2026 ax82l
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+
 name: Board
 on:
   schedule:
@@ -31,6 +48,11 @@ jobs:
           if git fetch -q origin board; then
             export PREVIOUS_THEME=$(git show FETCH_HEAD:board.svg | sed -n 's/^<!--theme:\([0-3]\)-->$/\1/p')
           fi
+          # tracked files per language
+          export CPP_FILES=$(git ls-files | grep -ciE '\.(cpp|cc|cxx|hpp|hh|h)$' || true)
+          export JAVA_FILES=$(git ls-files | grep -ciE '\.java$' || true)
+          export OTHER_FILES=$(git ls-files | grep -ciE '(\.(c|sh|py|cmake|gradle)|CMakeLists\.txt)$' || true)
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY_OWNER.png?size=96" | base64 -w0 > avatar.b64 || true
           mkdir out
           # without a finished match the board still shows the puzzles
           timeout 300 ./build/match /usr/games/stockfish > match.txt || echo "::warning::The match failed"
