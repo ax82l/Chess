@@ -185,36 +185,62 @@ static bool apply(Board& board, const std::string& uci, Move& out, std::string* 
     return false;
 }
 
-// Every 6 seconds the bar fills again, and the
-// line under it shows the file counts while it moves.
+// The bar replays after a random pause: it flashes each colour, then fills again,
+// and the file counts show under it only while it moves.
+constexpr double kBarEvery = 10, kBarJitter = 2.5;          // seconds between replays: 10 +/- 2.5
+constexpr double kFlash = 1.0, kFill = 1.2, kFade = .2;     // seconds of each part
+
+struct Key { double at; std::string value; };  // `at` is seconds after a replay starts; -1 is its end
+
+// One <animate> that repeats `keys` for every replay in `lengths`.
+static std::string replay(const char* attribute, const std::vector<double>& lengths, const std::vector<Key>& keys,
+                          bool discrete = false) {
+    double total = 0, start = 0;
+    for (double length : lengths) total += length;
+    std::string values, times;
+    for (double length : lengths) {
+        for (const Key& k : keys) {
+            values += k.value + ";";
+            times += num((start + (k.at < 0 ? length : k.at)) / total) + ";";
+        }
+        start += length;
+    }
+    values.pop_back();
+    times.pop_back();
+    return std::string("<animate attributeName='") + attribute + (discrete ? "' calcMode='discrete" : "") +
+           "' values='" + values + "' keyTimes='" + times + "' dur='" + num(total) + "s' repeatCount='indefinite'/>";
+}
+
 static std::string languages() {
     double bytes[3] = {std::atof(env("CPP_BYTES", "906").c_str()), std::atof(env("JAVA_BYTES", "84").c_str()),
                        std::atof(env("OTHER_BYTES", "10").c_str())};
     double total = bytes[0] + bytes[1] + bytes[2];
     if (total <= 0) total = bytes[0] = 1;
     const char* colour[3] = {"#F34B7D", "#B07219", "#EDEDED"};
+
+    std::mt19937_64 rng{std::random_device{}()};
+    std::uniform_real_distribution<double> jitter(-kBarJitter, kBarJitter);
+    std::vector<double> lengths(360);  // about an hour before any repeat
+    for (double& length : lengths) length = kBarEvery + jitter(rng);
+
     auto rect = [](double x, double width, const char* fill, const std::string& inner) {
         return "<rect x='" + num(x) + "' y='32' width='" + num(width) + "' height='10' fill='" + fill + "'>" +
                inner + "</rect>";
     };
     // The colours grow together as one bar: each one pushes those after it.
     std::string out = text(485, 22, "l", "Languages") + rect(382, 206, "#30363D", "");
-    const char* timing = "' keyTimes='0;.1667;.3667;1' dur='6s' repeatCount='indefinite'/>";
     double x = 382;
     for (int i = 0; i < 3; ++i) {
         const double width = 206 * bytes[i] / total;
         out += rect(x, width, colour[i],
-                    "<animate attributeName='x' values='382;382;" + num(x) + ";" + num(x) + timing +
-                    "<animate attributeName='width' values='0;0;" + num(width) + ";" + num(width) + timing);
+                    replay("x", lengths, {{0, "382"}, {kFlash, "382"}, {kFlash + kFill, num(x)}, {-1, num(x)}}) +
+                    replay("width", lengths, {{0, "0"}, {kFlash, "0"}, {kFlash + kFill, num(width)}, {-1, num(width)}}));
         x += width;
     }
-
-    // First the whole bar flashes each colour in turn, for one second in all.
+    // First the whole bar flashes each colour in turn.
     out += rect(382, 206, colour[0],
-                "<animate attributeName='fill' calcMode='discrete' values='#F34B7D;#B07219;#EDEDED;#EDEDED' "
-                "keyTimes='0;.0556;.1111;1' dur='6s' repeatCount='indefinite'/>"
-                "<animate attributeName='opacity' calcMode='discrete' values='1;0' keyTimes='0;.1667' dur='6s' "
-                "repeatCount='indefinite'/>");
+                replay("fill", lengths, {{0, colour[0]}, {kFlash / 3, colour[1]}, {kFlash * 2 / 3, colour[2]}}, true) +
+                replay("opacity", lengths, {{0, "1"}, {kFlash, "0"}}, true));
 
     char shares[200], files[200];
     std::snprintf(shares, sizeof shares,
@@ -226,13 +252,14 @@ static std::string languages() {
                   "<tspan fill='#D8902F'>%d</tspan>  <tspan fill='#EDEDED'>%d</tspan>",
                   std::atoi(env("CPP_FILES", "0").c_str()), std::atoi(env("JAVA_FILES", "0").c_str()),
                   std::atoi(env("OTHER_FILES", "0").c_str()));
-    // The file counts live only while the bar moves; the percentages have the rest.
-    auto line = [](const char* value, const char* fade, const char* start) {
-        return std::string("<text x='485' y='57' class='s' xml:space='preserve' opacity='") + start +
-               "'><animate attributeName='opacity' values='" + fade +
-               "' keyTimes='0;.033;.067;.367;.4;.433;1' dur='6s' repeatCount='indefinite'/>" + value + "</text>";
+    const double done = kFlash + kFill;
+    auto line = [&lengths](const char* value, const char* start, const std::vector<Key>& keys) {
+        return std::string("<text x='485' y='57' class='s' xml:space='preserve' opacity='") + start + "'>" +
+               replay("opacity", lengths, keys) + value + "</text>";
     };
-    return out + line(shares, "1;0;0;0;0;1;1", "1") + line(files, "0;0;1;1;0;0;0", "0");
+    return out +
+           line(shares, "1", {{0, "1"}, {kFade, "0"}, {done + kFade, "0"}, {done + 2 * kFade, "1"}, {-1, "1"}}) +
+           line(files, "0", {{0, "0"}, {kFade, "0"}, {2 * kFade, "1"}, {done, "1"}, {done + kFade, "0"}, {-1, "0"}});
 }
 
 // The owner's picture in a circle, from a file holding it as base64.
