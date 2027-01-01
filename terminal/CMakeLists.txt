@@ -95,6 +95,9 @@ target_link_libraries(chess_tui PRIVATE chess_core)
 add_executable(board_svg tools/board_svg.cpp)
 target_link_libraries(board_svg PRIVATE chess_core)
 
+add_executable(match tools/match.cpp)
+target_link_libraries(match PRIVATE chess_core)
+
 add_executable(puzzle_seed tools/puzzle_seed.cpp)
 target_link_libraries(puzzle_seed PRIVATE chess_core)
 
