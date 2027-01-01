@@ -12,6 +12,8 @@
 #include <cstdlib>
 #include <string>
 #include <fstream>
+#include <iterator>
+#include <cctype>
 #include <iostream>
 #include <sstream>
 #include <vector>
@@ -39,7 +41,7 @@ static std::string env(const char* name, const char* fallback) {
     return v && *v ? v : fallback;
 }
 
-constexpr int kPuzzles = 12, kEach = 5, kMatchAt = kPuzzles * kEach;  // 10 minutes of puzzles
+constexpr int kPuzzles = 120, kEach = 5, kMatchAt = kPuzzles * kEach;  // 10 minutes of puzzles
 constexpr double kAlarm = 5, kEnd = 10, kSlide = .4;
 static double L = kMatchAt;  // length of the whole loop
 
@@ -200,6 +202,56 @@ static std::string languages() {
     return out + "<text x='485' y='57' class='s' xml:space='preserve'>" + line + "</text>";
 }
 
+// The icon file as an image on a white disc, or nothing if there is no file.
+static std::string icon(std::string name) {
+    for (char& ch : name) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (const char* ext : {"png", "svg"}) {
+        std::ifstream in("terminal/tools/icons/" + name + "." + ext, std::ios::binary);
+        if (!in) continue;
+        const std::string data((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        const char* abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        std::string b64;
+        unsigned buffer = 0;
+        int bits = 0;
+        for (unsigned char ch : data) {
+            buffer = (buffer << 8) | ch;
+            for (bits += 8; bits >= 6; bits -= 6) b64 += abc[(buffer >> (bits - 6)) & 63];
+        }
+        if (bits) b64 += abc[(buffer << (6 - bits)) & 63];
+        while (b64.size() % 4) b64 += '=';
+        return "<circle cx='394' cy='43' r='12' fill='#FFF'/><image x='385' y='34' width='18' height='18' href='data:image/" +
+               std::string(ext[0] == 's' ? "svg+xml" : "png") + ";base64," + b64 + "'/>";
+    }
+    return "";
+}
+
+// The contact card: a new platform every 3 seconds, sliding up from below.
+static std::string contacts() {
+    struct Contact { const char *name, *badge, *colour, *handle; };
+    // Icons come from terminal/tools/icons/<name in lower case>.png or .svg.
+    static const Contact list[] = {
+        {"Gmail", "Gm", "#C0392B", "0ax82l@gmail.com"}, {"Outlook", "Ol", "#2471A3", "ax82l@outlook.com"},
+        {"Facebook", "Fb", "#34569B", "Mouain Zerdoum"},              {"Instagram", "Ig", "#A23B82", "@ax82l"},
+        {"TikTok", "Tk", "#3A3F47", "@ax82l"},                {"WhatsApp", "Wa", "#1E8449", "@ax82l"},
+        {"Telegram", "Tg", "#2E86C1", "@ax82l"}};
+    const int count = sizeof list / sizeof *list, each = 3, cycle = count * each;
+    std::string out = text(485, 18, "l", "Contact") +
+        "<clipPath id='contact'><rect x='370' y='24' width='230' height='40'/></clipPath><g clip-path='url(#contact)'>";
+    for (int i = 0; i < count; ++i) {
+        const Contact& c = list[i];
+        const bool bare = !*c.handle;
+        out += "<g transform='translate(0 44)'><animateTransform attributeName='transform' type='translate' "
+               "values='0 44;0 0;0 0;0 -44;0 -44' keyTimes='0;" + num(.4 / cycle) + ";" + num(1.0 * each / cycle) +
+               ";" + num((each + .4) / cycle) + ";1' begin='-" + std::to_string((count - i) % count * each) +
+               "s' dur='" + std::to_string(cycle) + "s' repeatCount='indefinite'/>" +
+               (icon(c.name).empty()
+                   ? "<circle cx='394' cy='43' r='12' fill='" + std::string(c.colour) + "'/>" + text(394, 47, "s", c.badge)
+                   : icon(c.name)) +
+               text(485, bare ? 47 : 39, "s", c.name) + (bare ? "" : text(485, 54, "s", c.handle)) + "</g>";
+    }
+    return out + "</g>";
+}
+
 struct Ply { std::string uci, san; long white = 0, black = 0, nps = 0; int depth = 0, score = 0; Board board; Move move; };
 struct Match {
     std::string fen, result;
@@ -325,7 +377,7 @@ int main(int argc, char** argv) {
         text(485, 22, "l", "License") + text(485, 48, "v", "GPL-3.0"),
         text(485, 22, "l", "Commits") + text(485, 48, "v", env("COMMITS", "-")),
         languages(),
-        text(485, 22, "l", "Contact") + text(485, 48, "v", "0ax82l@gmail.com")};
+        contacts()};
     std::string cards[5];
     // Turns content drawn for the top card into card i, clipped to it.
     auto place = [](int i, const std::string& inner) {
