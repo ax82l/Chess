@@ -1,7 +1,7 @@
 name: Board
 on:
   schedule:
-    - cron: "0 * * * *"   # one new match every hour
+    - cron: "17 * * * *"   # hourly, away from the busy start of the hour
   workflow_dispatch:
 permissions:
   contents: write
