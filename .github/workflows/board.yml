@@ -1,7 +1,7 @@
 name: Board
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    - cron: "0 * * * *"   # one new match every hour
   workflow_dispatch:
 permissions:
   contents: write
@@ -17,7 +17,8 @@ jobs:
       - name: Build
         run: |
           cmake -S terminal -B build -DCMAKE_BUILD_TYPE=Release
-          cmake --build build --target board_svg -j4
+          cmake --build build --target board_svg match -j4
+          sudo apt-get update -qq && sudo apt-get install -y -qq stockfish
       - name: Draw and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -30,7 +31,10 @@ jobs:
           if git fetch -q origin board; then
             export PREVIOUS_THEME=$(git show FETCH_HEAD:board.svg | sed -n 's/^<!--theme:\([0-3]\)-->$/\1/p')
           fi
-          mkdir out && ./build/board_svg > out/board.svg
+          mkdir out
+          # without a finished match the board still shows the puzzles
+          timeout 300 ./build/match /usr/games/stockfish > match.txt || echo "::warning::The match failed"
+          ./build/board_svg match.txt > out/board.svg
           cd out
           git init -q -b board
           git config user.name "github-actions[bot]"
