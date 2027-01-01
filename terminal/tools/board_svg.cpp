@@ -1,13 +1,20 @@
-// board_svg.cpp - writes 120 random mates, after the mating move, as an animated SVG.
+// board_svg.cpp - writes an animated SVG: mate-in-1 puzzles, then an engine match.
 // Copyright (C) 2026 ax82l. License: GPL-3.0-or-later.
 #include "board.hpp"
+#include "notation.hpp"
 #include "move_utils.hpp"
 #include "puzzle_showcase.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
+#include <fstream>
 #include <iostream>
+#include <sstream>
+#include <vector>
 #include <random>
 
 using namespace chess;
@@ -32,16 +39,135 @@ static std::string env(const char* name, const char* fallback) {
     return v && *v ? v : fallback;
 }
 
-static void card(int row, const std::string& label, const std::string& value) {
-    int y = row * 74;
-    std::cout << "<rect x='370' y='" << y << "' width='230' height='64' rx='6' fill='#161B22' stroke='#30363D'/>"
-              << "<text x='485' y='" << y + 22 << "' class='l'>" << label << "</text>";
-    if (!value.empty()) std::cout << "<text x='485' y='" << y + 48 << "' class='v'>" << value << "</text>";
-    std::cout << "\n";
+constexpr int kPuzzles = 120, kEach = 5, kMatchAt = kPuzzles * kEach;  // 10 minutes of puzzles
+constexpr double kAlarm = 5, kEnd = 10, kSlide = .4;
+static double L = kMatchAt;  // length of the whole loop
+
+static std::string num(double v) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%.7g", v);
+    return b;
+}
+static std::string loop() { return "' dur='" + num(L) + "s' repeatCount='indefinite'/>"; }
+
+// Shows the enclosing element only from second a to second b of the loop.
+static std::string on(double a, double b) {
+    std::string values, times;
+    if (a > 0) { values = "none;"; times = "0;"; }
+    values += "inline";
+    times += num(a / L);
+    if (b < L) { values += ";none"; times += ";" + num(b / L); }
+    return "<animate attributeName='display' calcMode='discrete' values='" + values + "' keyTimes='" + times + loop();
+}
+static std::string group(double a, double b, const std::string& inner) {
+    return std::string(a > 0 ? "<g display='none'>" : "<g>") + on(a, b) + inner + "</g>\n";
+}
+static std::string text(int x, int y, const char* cls, const std::string& value) {
+    return "<text x='" + std::to_string(x) + "' y='" + std::to_string(y) + "' class='" + cls + "'>" + value + "</text>";
+}
+
+// A card's content during each [a, b) window: in from the right, out to the left.
+static std::string slide(const std::vector<std::pair<double, double>>& windows, const std::string& inner) {
+    std::string v = "230 0;", t = "0;", shown = "none;", when = "0;";
+    for (auto [a, b] : windows) {
+        b = std::min(b, L - kSlide);
+        if (a > 0) { v += "230 0;"; t += num(a / L) + ";"; shown += "inline;"; when += num(a / L) + ";"; }
+        else { shown = "inline;"; }
+        v += "0 0;0 0;-230 0;";
+        t += num((a + kSlide) / L) + ";" + num(b / L) + ";" + num((b + kSlide) / L) + ";";
+        shown += "none;";
+        when += num((b + kSlide) / L) + ";";
+    }
+    v += "-230 0";
+    t += "1";
+    shown.pop_back();
+    when.pop_back();
+    return std::string(windows[0].first > 0 ? "<g display='none'>" : "<g>") +
+           "<animate attributeName='display' calcMode='discrete' values='" + shown + "' keyTimes='" + when + loop() +
+           "<animateTransform attributeName='transform' type='translate' values='" + v + "' keyTimes='" + t + loop() +
+           inner + "</g>\n";
+}
+
+static std::string square(Square sq, const char* fill) {
+    return "<rect x='" + std::to_string(fileOf(sq) * 45) + "' y='" + std::to_string((7 - rankOf(sq)) * 45) +
+           "' width='45' height='45' fill='" + fill + "'/>";
+}
+
+struct Step { double at; Board board; Move move; };  // the first step has no move
+
+// The pieces and highlights of a run of positions, until second `end`.
+static std::string positions(const std::vector<Step>& steps, double end) {
+    const double start = steps[0].at;
+    std::string marks, pieces;
+    for (size_t i = 0; i < steps.size(); ++i) {
+        const Step& s = steps[i];
+        double until = i + 1 < steps.size() ? steps[i + 1].at : end;
+        std::string m;
+        if (i) m += square(s.move.from, "#CDDC39' fill-opacity='.4") + square(s.move.to, "#CDDC39' fill-opacity='.4");
+        if (s.board.isInCheck(s.board.sideToMove()))
+            m += square(s.board.kingSquare(s.board.sideToMove()), "#E53935' fill-opacity='.67");
+        if (!m.empty()) marks += group(s.at, until, m);
+    }
+    for (Square sq = 0; sq < 64; ++sq) {
+        size_t from = 0;  // the step at which the piece now on sq arrived
+        for (size_t i = 1; i <= steps.size(); ++i) {
+            const Piece p = steps[from].board.pieceAt(sq);
+            if (i < steps.size()) {
+                const Piece q = steps[i].board.pieceAt(sq);
+                if (p.type == q.type && p.color == q.color) continue;
+            }
+            if (!p.isEmpty()) {
+                double a = steps[from].at, b = i < steps.size() ? steps[i].at : end;
+                if (i < steps.size() && steps[i].move.to == sq) b += .3;  // captured: wait for the slide
+                Square came = sq;
+                if (from) {
+                    const Move& m = steps[from].move;
+                    int rank = rankOf(m.to) * 8;
+                    if (sq == m.to) came = m.from;
+                    else if (p.type == PieceType::ROOK && m.isCastleKingside && sq == rank + 5) came = rank + 7;
+                    else if (p.type == PieceType::ROOK && m.isCastleQueenside && sq == rank + 3) came = rank;
+                }
+                bool white = p.color == Color::WHITE;
+                std::string u = "<use href='#p" + std::to_string(static_cast<int>(p.type)) + "' x='" +
+                    std::to_string(fileOf(sq) * 45) + "' y='" + std::to_string((7 - rankOf(sq)) * 45) +
+                    "' class='" + (white ? "w" : "b") + "'";
+                bool whole = a <= start && b >= end;
+                if (whole) u += "/>";
+                else {
+                    if (a > start) u += " display='none'";
+                    u += ">" + on(a, std::min(b, L));
+                    if (came != sq) {
+                        std::string d = std::to_string((fileOf(came) - fileOf(sq)) * 45) + " " +
+                                        std::to_string((rankOf(sq) - rankOf(came)) * 45);
+                        u += "<animateTransform attributeName='transform' type='translate' values='" + d + ";" + d +
+                             ";0 0;0 0' keyTimes='0;" + num(a / L) + ";" + num((a + .3) / L) + ";1" + loop();
+                    }
+                    u += "</use>";
+                }
+                pieces += u + "\n";
+            }
+            from = i;
+        }
+    }
+    return group(start, end, marks + pieces);
+}
+
+static bool apply(Board& board, const std::string& uci, Move& out, std::string* san = nullptr) {
+    auto legal = board.generateLegalMoves();
+    annotateCheckFlags(board, legal);
+    for (const Move& m : legal) {
+        if (moveToUci(m) != uci) continue;
+        if (san) *san = moveToSAN(board, m, legal);
+        UndoInfo undo;
+        board.makeMove(m, undo);
+        out = m;
+        return true;
+    }
+    return false;
 }
 
 // C++, Java and the rest share one bar, jostle for room, then settle on the real shares.
-static void languages(int row) {
+static std::string languages() {
     double cpp = std::atof(env("CPP_BYTES", "906").c_str()), java = std::atof(env("JAVA_BYTES", "84").c_str()),
            other = std::atof(env("OTHER_BYTES", "10").c_str());
     double total = cpp + java + other;
@@ -50,38 +176,95 @@ static void languages(int row) {
     const double fight[6][3] = {{share[0], share[1], share[2]}, {.20, .65, .15}, {.55, .10, .35},
                                 {.30, .45, .25}, {share[0], share[1], share[2]}, {share[0], share[1], share[2]}};
     const char* colour[3] = {"#F34B7D", "#B07219", "#EDEDED"};
-    card(row, "Languages", "");
-    int y = row * 74;
+    std::string out = text(485, 22, "l", "Languages");
+    double offset = 0;
     for (int part = 0; part < 3; ++part) {
         std::string xs, ws;
         for (int step = 0; step < 6; ++step) {
             double left = 0;
             for (int i = 0; i < part; ++i) left += fight[step][i];
-            xs += std::to_string(382 + 206 * left) + ";";
-            ws += std::to_string(206 * fight[step][part]) + ";";
+            xs += num(382 + 206 * left) + (step < 5 ? ";" : "");
+            ws += num(206 * fight[step][part]) + (step < 5 ? ";" : "");
         }
-        xs.pop_back();
-        ws.pop_back();
         const char* timing = "' keyTimes='0;.06;.12;.18;.25;1' dur='12s' repeatCount='indefinite'/>";
-        std::cout << "<rect x='" << 382 + 206 * (part == 0 ? 0 : part == 1 ? share[0] : share[0] + share[1])
-                  << "' y='" << y + 32 << "' width='" << 206 * share[part] << "' height='10' fill='" << colour[part] << "'>"
-                  << "<animate attributeName='x' values='" << xs << timing
-                  << "<animate attributeName='width' values='" << ws << timing << "</rect>\n";
+        out += "<rect x='" + num(382 + 206 * offset) + "' y='32' width='" + num(206 * share[part]) +
+               "' height='10' fill='" + colour[part] + "'><animate attributeName='x' values='" + xs + timing +
+               "<animate attributeName='width' values='" + ws + timing + "</rect>";
+        offset += share[part];
     }
     char line[200];
     std::snprintf(line, sizeof line,
                   "<tspan fill='#F34B7D'>C++ %.1f%%</tspan>  <tspan fill='#D8902F'>Java %.1f%%</tspan>  "
                   "<tspan fill='#EDEDED'>Other %.1f%%</tspan>",
                   share[0] * 100, share[1] * 100, share[2] * 100);
-    std::cout << "<text x='485' y='" << y + 57 << "' class='s' xml:space='preserve'>" << line << "</text>\n";
+    return out + "<text x='485' y='57' class='s' xml:space='preserve'>" + line + "</text>";
 }
 
-int main() {
-    constexpr int kFrames = 120, kSeconds = 5, kLoop = kFrames * kSeconds;
-    std::mt19937_64 rng{std::random_device{}()};
-    auto& o = std::cout;
+struct Ply { std::string uci, san; long white = 0, black = 0, nps = 0; int depth = 0, score = 0; Board board; Move move; };
+struct Match {
+    std::string fen, result;
+    int custom = 0, base = 0, inc = 0, fifty = 1, repetition = 1, castling = 1, engine[2][3] = {};
+    Board start;
+    std::vector<Ply> plies;
+};
 
-    // Two themes per loop, five minutes each, never the same one twice in a row.
+static bool readMatch(const char* path, Match& g) {
+    std::ifstream in(path);
+    Board board;
+    for (std::string line; std::getline(in, line);) {
+        std::istringstream s(line);
+        std::string key;
+        s >> key;
+        if (key == "fen") { std::getline(s >> std::ws, g.fen); if (!g.start.loadFEN(g.fen)) return false; board.loadFEN(g.fen); }
+        else if (key == "custom") s >> g.custom;
+        else if (key == "tc") s >> g.base >> g.inc;
+        else if (key == "rules") s >> g.fifty >> g.repetition >> g.castling;
+        else if (key == "white") s >> g.engine[0][0] >> g.engine[0][1] >> g.engine[0][2];
+        else if (key == "black") s >> g.engine[1][0] >> g.engine[1][1] >> g.engine[1][2];
+        else if (key == "result") std::getline(s >> std::ws, g.result);
+        else if (key == "m") {
+            Ply p;
+            s >> p.uci >> p.white >> p.black >> p.depth >> p.score >> p.nps;
+            if (!apply(board, p.uci, p.move, &p.san)) return false;
+            p.board = board;
+            g.plies.push_back(p);
+        }
+    }
+    return !g.result.empty() && !g.plies.empty();
+}
+
+static std::string clockText(long ms) {
+    char b[32];
+    std::snprintf(b, sizeof b, "%ld:%04.1f", ms / 60000, (ms % 60000) / 1000.0);
+    return b;
+}
+
+// Numbered move pairs, as in a PGN.
+static std::vector<std::string> pgnLines(const Match& g, size_t count) {
+    std::vector<std::string> out;
+    int number = g.start.fullmoveNumber();
+    bool white = g.start.sideToMove() == Color::WHITE;
+    for (size_t i = 0; i < count; ++i) {
+        if (white) out.push_back(std::to_string(number) + ". " + g.plies[i].san);
+        else {
+            if (out.empty()) out.push_back(std::to_string(number) + "... " + g.plies[i].san);
+            else out.back() += "  " + g.plies[i].san;
+            ++number;
+        }
+        white = !white;
+    }
+    return out;
+}
+
+int main(int argc, char** argv) {
+    std::mt19937_64 rng{std::random_device{}()};
+    Match g;
+    const bool match = argc > 1 && readMatch(argv[1], g);
+    const double go = kMatchAt + kAlarm;
+    const double over = match ? go + static_cast<double>(g.plies.size()) + 1 : kMatchAt;
+    L = match ? over + kEnd : kMatchAt;
+
+    // Two themes per loop; the second one stays through the match.
     int previous = std::atoi(env("PREVIOUS_THEME", "-1").c_str());
     auto pick = [&rng](int avoid) {
         int t;
@@ -90,69 +273,147 @@ int main() {
     };
     int first = pick(previous), second = pick(first);
 
+    auto& o = std::cout;
     o << "<svg xmlns='http://www.w3.org/2000/svg' viewBox='-1 -1 602 362' width='602' height='362'>\n"
-      << "<!--theme:" << second << "-->\n<style>"
-      << ".f{visibility:hidden;animation:s " << kLoop << "s step-end infinite}"
-      << "@keyframes s{0%{visibility:visible}" << 100.0 / kFrames << "%,100%{visibility:hidden}}"
-      << ".n{visibility:hidden;animation:n " << kLoop << "s step-end infinite}"
-      << "@keyframes n{50%{visibility:visible}}"
-      << "text{font-family:Roboto,Arial,sans-serif;text-anchor:middle}"
+      << "<!--theme:" << second << "-->\n<style>text{font-family:Roboto,Arial,sans-serif;text-anchor:middle}"
       << ".c{font-size:8px;fill:#000;fill-opacity:.67}.l{font-size:12px;fill:#8B949E}"
-      << ".v{font-size:18px;font-weight:bold;fill:#E6EDF3}.s{font-size:10px}</style>\n<defs>";
+      << ".v{font-size:18px;font-weight:bold;fill:#E6EDF3}.s{font-size:10px;fill:#E6EDF3}"
+      << "use{stroke-width:1.6;stroke-opacity:.35;paint-order:stroke;stroke-linejoin:round}"
+      << ".w{fill:#F5F5F5;stroke:#000}.b{fill:#141414;stroke:#FFF}</style>\n<defs>";
     for (int t = 0; t < 6; ++t) o << "<path id='p" << t + 1 << "' d='" << kPieces[t] << "'/>\n";
+    for (int i = 0; i < 5; ++i)
+        o << "<clipPath id='c" << i << "'><rect x='370' y='" << i * 74 << "' width='230' height='64'/></clipPath>";
     o << "</defs>\n";
 
     for (int layer = 0; layer < 2; ++layer) {
-        const int theme = layer ? second : first;
-        o << (layer ? "<g class='n'>" : "<g>");
+        std::string squares;
         for (Square sq = 0; sq < 64; ++sq)
-            o << "<rect x='" << fileOf(sq) * 45 << "' y='" << (7 - rankOf(sq)) * 45
-              << "' width='45' height='45' fill='" << kThemes[theme][(fileOf(sq) + rankOf(sq)) % 2 ? 0 : 1] << "'/>";
-        o << "</g>\n";
+            squares += square(sq, kThemes[layer ? second : first][(fileOf(sq) + rankOf(sq)) % 2 ? 0 : 1]);
+        o << (layer ? group(kMatchAt / 2.0, L, squares) : squares);
     }
     for (int i = 0; i < 8; ++i)
         o << "<text class='c' x='5.4' y='" << (7 - i) * 45 + 10 << "'>" << i + 1 << "</text>"
           << "<text class='c' x='" << i * 45 + 39.6 << "' y='357.8'>" << char('a' + i) << "</text>\n";
 
-    card(0, "Project", "Chess by ax82l");
-    card(1, "License", "GPL-3.0");
-    card(2, "Commits", env("COMMITS", "-"));
-    languages(3);
-    card(4, "Contact", "0ax82l@gmail.com");
-
+    // Puzzles: the position, then the mating move a second later.
     int done = 0;
-    for (int attempt = 0; attempt < kFrames * 100 && done < kFrames; ++attempt) {
+    for (int attempt = 0; attempt < kPuzzles * 100 && done < kPuzzles; ++attempt) {
         auto showcase = puzzle::makeMateShowcase(rng);
         Board board;
         if (!showcase || !board.loadFEN(showcase->fenBefore)) continue;
-        for (const Move& m : board.generateLegalMoves()) {
-            if (moveToUci(m) != showcase->mateMoveUci) continue;
-            UndoInfo undo;
-            board.makeMove(m, undo);
-            Square king = board.kingSquare(board.sideToMove());
-
-            // The first frame stays visible where animations are not supported.
-            o << "<g class='f' style='animation-delay:" << done * kSeconds << "s'>\n";
-            for (Square sq = 0; sq < 64; ++sq) {
-                int x = fileOf(sq) * 45, y = (7 - rankOf(sq)) * 45;
-                // Translucent, like the app, so one highlight suits every theme.
-                const char* mark = nullptr;
-                if (sq == m.from || sq == m.to) mark = "#CDDC39' fill-opacity='.4";
-                if (sq == king) mark = "#E53935' fill-opacity='.67";
-                if (mark) o << "<rect x='" << x << "' y='" << y << "' width='45' height='45' fill='" << mark << "'/>";
-                Piece p = board.pieceAt(sq);
-                if (p.isEmpty()) continue;
-                bool white = p.color == Color::WHITE;
-                o << "<use href='#p" << static_cast<int>(p.type) << "' x='" << x << "' y='" << y
-                  << "' fill='" << (white ? "#F5F5F5" : "#141414") << "' stroke='" << (white ? "#000000" : "#FFFFFF")
-                  << "' stroke-width='1.6' stroke-opacity='.35' paint-order='stroke' stroke-linejoin='round'/>\n";
-            }
-            o << "</g>\n";
-            ++done;
-            break;
-        }
+        std::vector<Step> steps{{done * 1.0 * kEach, board, {}}};
+        Move m;
+        if (!apply(board, showcase->mateMoveUci, m)) continue;
+        steps.push_back({steps[0].at + 1, board, m});
+        ++done;
+        // The last puzzle stays frozen while the alarm flashes.
+        o << positions(steps, done * kEach + (done == kPuzzles && match ? kAlarm : 0));
     }
+    if (done < kPuzzles) { std::cerr << "only " << done << " positions\n"; return 1; }
+
+    if (match) {
+        std::vector<Step> steps{{go, g.start, {}}};
+        for (size_t i = 0; i < g.plies.size(); ++i) steps.push_back({go + 1 + i, g.plies[i].board, g.plies[i].move});
+        o << positions(steps, L);
+        for (int i = 0; i < 5; ++i)  // five red flashes
+            o << group(kMatchAt + i, kMatchAt + i + .5, "<rect width='360' height='360' fill='#E53935' fill-opacity='.55'/>");
+    }
+
+    // The five cards.
+    const std::string project[5] = {
+        text(485, 22, "l", "Project") + text(485, 48, "v", "Chess by ax82l"),
+        text(485, 22, "l", "License") + text(485, 48, "v", "GPL-3.0"),
+        text(485, 22, "l", "Commits") + text(485, 48, "v", env("COMMITS", "-")),
+        languages(),
+        text(485, 22, "l", "Contact") + text(485, 48, "v", "0ax82l@gmail.com")};
+    std::string cards[5];
+    // Turns content drawn for the top card into card i, clipped to it.
+    auto place = [](int i, const std::string& inner) {
+        return "<g transform='translate(0 " + std::to_string(i * 74) + ")'>" + inner + "</g>";
+    };
+
+    if (!match) for (int i = 0; i < 5; ++i) cards[i] = project[i];
+    else {
+        const std::string tc = std::to_string(g.base) + "s + 0." + std::to_string(g.inc) + "s";
+        std::string where = text(485, 44, "s", "Starting Position");
+        if (g.custom) {
+            size_t cut = g.fen.find(' ');
+            where = text(485, 40, "c2", g.fen.substr(0, cut)) + text(485, 54, "c2", g.fen.substr(cut + 1));
+        }
+        auto info = [&g](int side) {
+            return text(485, 18, "l", side ? "Black Engine" : "White Engine") +
+                   text(485, 36, "s", "Stockfish") +
+                   text(485, 52, "s", "Skill " + std::to_string(g.engine[side][0]) + " · Hash " +
+                        std::to_string(g.engine[side][1]) + " MB · Threads " + std::to_string(g.engine[side][2]));
+        };
+        const std::string before[5] = {
+            text(485, 28, "s", "A real engine match") + text(485, 48, "v", "Starting soon"),
+            text(485, 20, "l", "Time control " + tc) + where,
+            text(485, 18, "l", "Game rules") +
+                text(485, 34, "s", std::string("50-move rule: ") + (g.fifty ? "on" : "off")) +
+                text(485, 46, "s", std::string("Threefold repetition: ") + (g.repetition ? "on" : "off")) +
+                text(485, 58, "s", std::string("Castling: ") + (g.castling ? "allowed" : "not allowed")),
+            info(0), info(1)};
+
+        // Live content: one group for every moment of the game.
+        std::string live[5] = {text(485, 38, "v", "Engine Match"), "", "", "", ""};
+        for (size_t i = 0; i <= g.plies.size(); ++i) {
+            double a = i ? go + i : go, b = i < g.plies.size() ? go + i + 1 : over;
+            const Board& board = i ? g.plies[i - 1].board : g.start;
+            long w = i ? g.plies[i - 1].white : g.base * 1000L, k = i ? g.plies[i - 1].black : g.base * 1000L;
+            live[1] += group(a, b, text(485, 20, "l", board.sideToMove() == Color::WHITE ? "White to move" : "Black to move") +
+                                   text(485, 46, "v", clockText(w) + "  |  " + clockText(k)));
+            auto lines = pgnLines(g, i);
+            std::string last = text(485, 16, "l", "Moves");
+            for (size_t n = lines.size() > 3 ? lines.size() - 3 : 0, row = 0; n < lines.size(); ++n, ++row)
+                last += text(485, 31 + static_cast<int>(row) * 13, "s", lines[n]);
+            live[2] += group(a, b, last);
+            for (int side = 0; side < 2; ++side) {
+                const Ply* p = nullptr;  // this engine's latest search
+                for (size_t n = i; n-- > 0;)
+                    if ((g.plies[n].board.sideToMove() == Color::BLACK) == (side == 0)) { p = &g.plies[n]; break; }
+                std::string body = text(485, 18, "l", side ? "Black Engine Info" : "White Engine Info");
+                if (p) {
+                    char eval[32];
+                    if (std::abs(p->score) >= 100000) std::snprintf(eval, sizeof eval, "mate");
+                    else std::snprintf(eval, sizeof eval, "%+.2f", p->score / 100.0);
+                    body += text(485, 36, "s", "Depth " + std::to_string(p->depth) + " · Eval " + eval) +
+                            text(485, 52, "s", std::to_string(p->nps / 1000) + "k positions/s");
+                } else body += text(485, 40, "s", "Waiting");
+                live[3 + side] += group(a, b, body);
+            }
+        }
+
+        // The result, with the whole PGN rising like film credits.
+        auto lines = pgnLines(g, g.plies.size());
+        std::string credits;
+        for (size_t n = 0; n < lines.size(); ++n) credits += text(485, 12 + static_cast<int>(n) * 13, "s", lines[n]);
+        const std::string rise = "<g><animateTransform attributeName='transform' type='translate' values='0 64;0 64;0 -" +
+            std::to_string(lines.size() * 13 + 4) + ";0 -" + std::to_string(lines.size() * 13 + 4) +
+            "' keyTimes='0;" + num(over / L) + ";" + num((L - kSlide) / L) + ";1" + loop() + credits + "</g>";
+        const std::string after[5] = {
+            text(485, 26, "v", "Match ended") + text(485, 49, "s", g.result),
+            text(485, 20, "l", "Final clocks") +
+                text(485, 46, "v", clockText(g.plies.back().white) + "  |  " + clockText(g.plies.back().black)),
+            rise, "", ""};
+
+        std::vector<std::pair<double, double>> mine, theirs{{0.0, static_cast<double>(kMatchAt)}};
+        bool turn = true;  // match information and project information take turns
+        for (double a = go; a < over; a += 5, turn = !turn)
+            (turn ? mine : theirs).push_back({a, std::min(a + 5, over)});
+        for (int i = 0; i < 5; ++i)
+            cards[i] = slide(theirs, project[i]) + slide({{kMatchAt, go}}, before[i]) + slide(mine, live[i]) +
+                       slide({{over, L}}, after[i]);
+    }
+    o << "<style>.c2{font-size:8px;fill:#E6EDF3}</style>\n";
+    for (int i = 0; i < 5; ++i) {
+        o << "<rect x='370' y='" << i * 74 << "' width='230' height='64' rx='6' fill='#161B22' stroke='#30363D'/>\n"
+          << "<g clip-path='url(#c" << i << ")'>" << place(i, cards[i]) << "</g>\n";
+    }
+    if (match)
+        for (int i = 0; i < 5; ++i)
+            o << group(kMatchAt + i, kMatchAt + i + .5,
+                       "<rect x='370' y='0' width='230' height='64' rx='6' fill='none' stroke='#E53935' stroke-width='3'/>");
     o << "</svg>\n";
-    if (done < kFrames) { std::cerr << "only " << done << " positions\n"; return 1; }
     return 0;
 }
