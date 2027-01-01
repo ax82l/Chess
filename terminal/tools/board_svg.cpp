@@ -41,7 +41,7 @@ static std::string env(const char* name, const char* fallback) {
     return v && *v ? v : fallback;
 }
 
-constexpr int kPuzzles = 120, kEach = 5, kMatchAt = kPuzzles * kEach;  // 10 minutes of puzzles
+constexpr int kPuzzles = 30, kEach = 5, kMatchAt = kPuzzles * kEach;  // 10 minutes of puzzles
 constexpr double kAlarm = 5, kEnd = 10, kSlide = .4;
 static double L = kMatchAt;  // length of the whole loop
 
