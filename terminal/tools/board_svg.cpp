@@ -1,5 +1,22 @@
 // board_svg.cpp - writes an animated SVG: mate-in-1 puzzles, then an engine match.
-// Copyright (C) 2026 ax82l. License: GPL-3.0-or-later.
+/*
+
+* Chess — Terminal Chess Platform
+* Copyright (C) 2026 ax82l
+* 
+* This program is free software: you can redistribute it and/or modify
+* it under the terms of the GNU General Public License as published by
+* the Free Software Foundation, either version 3 of the License, or
+* (at your option) any later version.
+* 
+* This program is distributed in the hope that it will be useful,
+* but WITHOUT ANY WARRANTY; without even the implied warranty of
+* MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+* GNU General Public License for more details.
+* 
+* You should have received a copy of the GNU General Public License
+* along with this program. If not, see <https://www.gnu.org/licenses/>.
+  */
 #include "board.hpp"
 #include "notation.hpp"
 #include "move_utils.hpp"
@@ -168,38 +185,66 @@ static bool apply(Board& board, const std::string& uci, Move& out, std::string* 
     return false;
 }
 
-// C++, Java and the rest share one bar, jostle for room, then settle on the real shares.
+// Every 6 seconds the bar fills again, and the
+// line under it shows the file counts while it moves.
 static std::string languages() {
-    double cpp = std::atof(env("CPP_BYTES", "906").c_str()), java = std::atof(env("JAVA_BYTES", "84").c_str()),
-           other = std::atof(env("OTHER_BYTES", "10").c_str());
-    double total = cpp + java + other;
-    if (total <= 0) total = cpp = 1;
-    const double share[3] = {cpp / total, java / total, other / total};
-    const double fight[6][3] = {{share[0], share[1], share[2]}, {.20, .65, .15}, {.55, .10, .35},
-                                {.30, .45, .25}, {share[0], share[1], share[2]}, {share[0], share[1], share[2]}};
+    double bytes[3] = {std::atof(env("CPP_BYTES", "906").c_str()), std::atof(env("JAVA_BYTES", "84").c_str()),
+                       std::atof(env("OTHER_BYTES", "10").c_str())};
+    double total = bytes[0] + bytes[1] + bytes[2];
+    if (total <= 0) total = bytes[0] = 1;
     const char* colour[3] = {"#F34B7D", "#B07219", "#EDEDED"};
-    std::string out = text(485, 22, "l", "Languages");
-    double offset = 0;
-    for (int part = 0; part < 3; ++part) {
-        std::string xs, ws;
-        for (int step = 0; step < 6; ++step) {
-            double left = 0;
-            for (int i = 0; i < part; ++i) left += fight[step][i];
-            xs += num(382 + 206 * left) + (step < 5 ? ";" : "");
-            ws += num(206 * fight[step][part]) + (step < 5 ? ";" : "");
-        }
-        const char* timing = "' keyTimes='0;.06;.12;.18;.25;1' dur='12s' repeatCount='indefinite'/>";
-        out += "<rect x='" + num(382 + 206 * offset) + "' y='32' width='" + num(206 * share[part]) +
-               "' height='10' fill='" + colour[part] + "'><animate attributeName='x' values='" + xs + timing +
-               "<animate attributeName='width' values='" + ws + timing + "</rect>";
-        offset += share[part];
+    auto rect = [](double x, double width, const char* fill, const std::string& inner) {
+        return "<rect x='" + num(x) + "' y='32' width='" + num(width) + "' height='10' fill='" + fill + "'>" +
+               inner + "</rect>";
+    };
+    // The colours grow together as one bar: each one pushes those after it.
+    std::string out = text(485, 22, "l", "Languages") + rect(382, 206, "#30363D", "");
+    const char* timing = "' keyTimes='0;.1667;.3667;1' dur='6s' repeatCount='indefinite'/>";
+    double x = 382;
+    for (int i = 0; i < 3; ++i) {
+        const double width = 206 * bytes[i] / total;
+        out += rect(x, width, colour[i],
+                    "<animate attributeName='x' values='382;382;" + num(x) + ";" + num(x) + timing +
+                    "<animate attributeName='width' values='0;0;" + num(width) + ";" + num(width) + timing);
+        x += width;
     }
-    char line[200];
-    std::snprintf(line, sizeof line,
+
+    // First the whole bar flashes each colour in turn, for one second in all.
+    out += rect(382, 206, colour[0],
+                "<animate attributeName='fill' calcMode='discrete' values='#F34B7D;#B07219;#EDEDED;#EDEDED' "
+                "keyTimes='0;.0556;.1111;1' dur='6s' repeatCount='indefinite'/>"
+                "<animate attributeName='opacity' calcMode='discrete' values='1;0' keyTimes='0;.1667' dur='6s' "
+                "repeatCount='indefinite'/>");
+
+    char shares[200], files[200];
+    std::snprintf(shares, sizeof shares,
                   "<tspan fill='#F34B7D'>C++ %.1f%%</tspan>  <tspan fill='#D8902F'>Java %.1f%%</tspan>  "
                   "<tspan fill='#EDEDED'>Other %.1f%%</tspan>",
-                  share[0] * 100, share[1] * 100, share[2] * 100);
-    return out + "<text x='485' y='57' class='s' xml:space='preserve'>" + line + "</text>";
+                  bytes[0] / total * 100, bytes[1] / total * 100, bytes[2] / total * 100);
+    std::snprintf(files, sizeof files,
+                  "<tspan fill='#8B949E'>Files:</tspan>  <tspan fill='#F34B7D'>%d</tspan>  "
+                  "<tspan fill='#D8902F'>%d</tspan>  <tspan fill='#EDEDED'>%d</tspan>",
+                  std::atoi(env("CPP_FILES", "0").c_str()), std::atoi(env("JAVA_FILES", "0").c_str()),
+                  std::atoi(env("OTHER_FILES", "0").c_str()));
+    // The file counts live only while the bar moves; the percentages have the rest.
+    auto line = [](const char* value, const char* fade, const char* start) {
+        return std::string("<text x='485' y='57' class='s' xml:space='preserve' opacity='") + start +
+               "'><animate attributeName='opacity' values='" + fade +
+               "' keyTimes='0;.033;.067;.367;.4;.433;1' dur='6s' repeatCount='indefinite'/>" + value + "</text>";
+    };
+    return out + line(shares, "1;0;0;0;0;1;1", "1") + line(files, "0;0;1;1;0;0;0", "0");
+}
+
+// The owner's picture in a circle, from a file holding it as base64.
+static std::string avatar() {
+    std::ifstream in(env("AVATAR", "avatar.b64"));
+    std::string data;
+    for (std::string part; in >> part;) data += part;
+    const char* type = data.rfind("/9j/", 0) == 0 ? "jpeg" : data.rfind("iVBOR", 0) == 0 ? "png" : nullptr;
+    if (!type) return "";
+    return std::string("<clipPath id='me'><circle cx='402' cy='32' r='23'/></clipPath>"
+                       "<image x='379' y='9' width='46' height='46' clip-path='url(#me)' href='data:image/") +
+           type + ";base64," + data + "'/>";
 }
 
 // The icon file as an image on a white disc, or nothing if there is no file.
@@ -373,7 +418,7 @@ int main(int argc, char** argv) {
 
     // The five cards.
     const std::string project[5] = {
-        text(485, 22, "l", "Project") + text(485, 48, "v", "Chess by ax82l"),
+        avatar() + text(505, 22, "l", "Project") + text(505, 48, "v", "Chess by ax82l"),
         text(485, 22, "l", "License") + text(485, 48, "v", "GPL-3.0"),
         text(485, 22, "l", "Commits") + text(485, 48, "v", env("COMMITS", "-")),
         languages(),
